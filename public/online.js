@@ -33,12 +33,22 @@ const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else 
   #netPop{position:absolute;z-index:20;top:4%;right:2%;max-width:22em;background:#141d2ef2;border:.12em solid #c8a45a;border-radius:.4em;padding:.7em .9em;color:#f3e2b6;font-size:.9em;box-shadow:0 .4em 1.2em #000b}
   #netPop[hidden]{display:none}
   #netPop .btn{padding:.35em .9em;font-size:.9em;margin:.4em .3em 0 0}
+  #netQ{position:absolute;inset:0;z-index:18;display:grid;place-items:center;background:#000a}
+  #netQ[hidden]{display:none}
+  #netQ .qbox{min-width:16em;max-width:90%;background:#141d2ef7;border:.12em solid #b46cff;border-radius:.5em;padding:1.1em 1.6em;text-align:center;color:#f3e2b6;box-shadow:0 0 1.4em #b46cff55}
+  #netQ .qspin{width:2.6em;height:2.6em;margin:.2em auto .6em;border-radius:50%;border:.28em solid #b46cff33;border-top-color:#d3a8ff;animation:netspin 1s linear infinite}
+  @keyframes netspin{to{transform:rotate(360deg)}}
+  #netQ .qt{font-size:1.5em;font-weight:800;color:#f3d796;letter-spacing:.05em}
+  #netQ .qtime{font-size:2em;font-weight:800;margin:.15em 0;color:#fff}
+  #netQ .qsub{color:#b9c2d8;font-size:.9em;line-height:1.6}
+  #netQ .btn{margin:.8em .3em 0}
   #pvpEsc{position:absolute;inset:0;z-index:15;display:grid;place-items:center;background:#0008}
   #pvpEsc[hidden]{display:none}
   #pvpEsc div{background:#141d2ef2;border:.12em solid #c8a45a;border-radius:.4em;padding:1em 1.4em;text-align:center;color:#f3e2b6}
   #pvpEsc .btn{margin:.6em .3em 0}`;
   document.head.appendChild(st);
   const pop = document.createElement('div'); pop.id = 'netPop'; pop.hidden = true; $('stage').appendChild(pop);
+  const nq = document.createElement('div'); nq.id = 'netQ'; nq.hidden = true; $('stage').appendChild(nq);
   const pe = document.createElement('div'); pe.id = 'pvpEsc'; pe.hidden = true; $('stage').appendChild(pe);
 })();
 
@@ -69,7 +79,7 @@ const Net = {
       if (f) f(new Error('서버에 연결할 수 없습니다'));
       const wasReady = this.ready; this.ready = false; this.ws = null;
       if (pvp) pvpFinish({ winner: null, reason: 'disconnect', stats: [] });
-      this.queue = null;
+      this.queue = null; queueOverlay();
       if (wasReady && this.token) { toast('서버 연결이 끊겼습니다 · 다시 연결 중'); this.scheduleReconnect(); }
     };
     ws.onerror = () => {};
@@ -150,7 +160,7 @@ function lobby(msg) {
   if (!Net.ready) return authScreen('login', '먼저 로그인하세요');
   const p = Net.party, inParty = p.members.length > 1, leader = !inParty || p.leader === Net.name;
   const members = inParty ? p.members.map(m => `<b>${esc(m.name)}</b>${m.name === p.leader ? ' (파티장)' : ''} · ${esc(heroName(m.heroId))}`).join('<br>') : '혼자 (친구를 초대하면 같은 팀이 됩니다)';
-  const q = Net.queue ? `<br>🔎 <b>${Net.queue === '3v3' ? '3대3' : '1대1'}</b> 매칭 중… <span id="netQT">0</span>초` : '';
+  const q = Net.queue ? `<br>🔎 <b>${Net.queue === '3v3' ? '3대3' : '1대1'}</b> 매칭 중…` : '';
   const nodes = [];
   nodes.push(btn('영웅 선택: ' + heroName(Net.heroId), pvpHeroSelect));
   if (Net.queue) nodes.push(btn('매칭 취소', () => Net.send({ t: 'cancelQueue' })));
@@ -173,7 +183,8 @@ function lobby(msg) {
   $('netInvite').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inv(); } });
 }
 function queueMatch(mode) {
-  if (!Net.heroId) return pvpHeroSelect(() => queueMatch(mode));
+  if (Net.queue) return queueOverlay();
+  if (!Net.heroId) return pvpHeroSelect(() => { lobby(); queueMatch(mode); });
   Net.send({ t: 'setHero', heroId: Net.heroId });
   Net.send({ t: 'queue', mode });
 }
@@ -189,7 +200,25 @@ function pvpHeroSelect(after) {
   menu('select', '대전 영웅 선택', 'PVP HERO', '', nodes);
   $('choices').className = 'grid'; pickBack = lobby;
 }
-setInterval(() => { const el = $('netQT'); if (el && Net.queue) el.textContent = Math.floor((Date.now() - Net.queueSince) / 1000); }, 500);
+// 매칭 중 창: 대기열에 있는 동안 어느 화면에서든 떠 있고, 시간·모드·영웅과 취소 버튼을 보여준다
+function queueOverlay() {
+  const el = $('netQ'); if (!el) return;
+  const show = !!(Net.queue && Net.ready && !pvp && state !== 'play');
+  if (!show) { el.hidden = true; el.dataset.mode = ''; return; }
+  if (el.hidden || el.dataset.mode !== Net.queue) {
+    const three = Net.queue === '3v3', p = Net.party, inParty = p.members.length > 1;
+    el.innerHTML = `<div class="qbox"><div class="qspin"></div><div class="qt">${three ? '3대3' : '1대1'} 매칭 중</div>
+      <div class="qtime" id="netQT">0:00</div>
+      <div class="qsub">영웅: <b>${esc(heroName(Net.heroId))}</b>${inParty ? ` · 파티 ${p.members.length}명` : ''}<br>
+      ${three ? '6명이 모이면 시작합니다' : '상대를 찾고 있습니다'}<br><small>다른 플레이어도 같은 매칭을 눌러야 시작됩니다</small></div></div>`;
+    const b = btn('매칭 취소', () => Net.send({ t: 'cancelQueue' })); b.classList.add('back');
+    el.firstChild.appendChild(b);
+    el.dataset.mode = Net.queue; el.hidden = false;
+  }
+  const t = Math.max(0, Math.floor((Date.now() - Net.queueSince) / 1000));
+  const tt = $('netQT'); if (tt) tt.textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+}
+setInterval(queueOverlay, 500);
 
 function popup(html, buttons, ms) {
   const pop = $('netPop'); pop.innerHTML = html; pop.hidden = false;
@@ -215,14 +244,15 @@ function onNet(m) {
     case 'loggedOut': return;
     case 'party': Net.party = { leader: m.leader, members: m.members || [] }; if (state === 'online') lobby(); return;
     case 'queue':
-      Net.queue = m.mode || null; Net.queueSince = m.since || Date.now();
-      if (state === 'online') lobby(m.msg || ''); else if (m.msg) info(m.msg);
+      Net.queue = m.mode || null; Net.queueSince = Date.now(); // 서버 시계와 어긋나지 않게 받은 시각 기준
+      if (state === 'online' || (Net.queue && !pvp && (state === 'select' || state === 'start'))) lobby(m.msg || ''); else if (m.msg) info(m.msg);
+      queueOverlay();
       return;
     case 'invited':
       popup(`<b>${esc(m.from)}</b> 님이 파티에 초대했습니다`, [['수락', () => { Net.send({ t: 'inviteReply', from: m.from, accept: true }); if (!pvp && state !== 'online') lobby(); }], ['거절', () => Net.send({ t: 'inviteReply', from: m.from, accept: false })]], 30000);
       return;
     case 'info': case 'error': info(m.msg); return;
-    case 'matchStart': Net.queue = null; $('netPop').hidden = true; pvpStart(m); return;
+    case 'matchStart': Net.queue = null; queueOverlay(); $('netPop').hidden = true; pvpStart(m); return;
     case 'state': if (pvp) pvpOnState(m); return;
     case 'fx': if (pvp) pvpOnFx(m); return;
     case 'hit': if (pvp) pvpOnHit(m); return;

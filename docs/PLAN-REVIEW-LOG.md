@@ -43,3 +43,9 @@
 | 4 | 영웅 전용 2칸 때문에 유니크 sig3/sig4가 1라운드부터 ~30% | 수정: 전용 풀에서 유니크 등급은 augWeight/레어가중치 확률로만 후보 → 1라운드 약 5%/개 |
 | 5 | allowMixedContent 불필요, http 평문 비밀번호 | allowMixedContent 제거, README에 https 권장 경고 |
 | 6 | Capacitor 패키지가 서버 dependencies | devDependencies로 이동, README에 --omit=dev 안내 |
+
+## 2026-12-06 매칭 중 창 · 모바일 APK 설정 (Codex 한도 초과 지속, Claude 단독 작업)
+- 원인: 영웅 미선택 상태에서 랜덤 매칭 → 영웅 선택 후 서버 대기열에는 들어갔지만 화면이 영웅 선택에 머묾 → 다시 누르면 "이미 매칭 중입니다".
+- 수정: 영웅 선택 후 로비로 이동, 대기열 중에는 "매칭 중" 창(경과 시간·모드·영웅·취소) 표시, 매칭 시작/취소/연결 끊김 시 닫힘.
+- 검증: 브라우저 두 탭(서로 다른 계정)으로 재현 경로 → 창 표시 → 상대 대기열 진입 시 두 탭 모두 대전 시작, 창 닫힘 확인.
+- 모바일: 사용자가 준 GPT 제작 APK 분석(가로 고정 sensorLandscape, 전체 화면, largeHeap, mobileMode=true) → 동일 설정 적용, 폰 UA에서 모바일 모드 자동 켜짐.

@@ -3032,7 +3032,7 @@ function frame(t){
 // ───────── 모바일 입력: Pointer Events, 독립 포인터, 기존 스킬 예약 재사용 ─────────
 const modeParams=new URLSearchParams(location.search);
 // 터치 기기·앱(Capacitor)·?mobile=1 이면 모바일 조작을 켠다 (?mobile=0 으로 끌 수 있음)
-const mobileMode=(()=>{try{const q=new URLSearchParams(location.search).get('mobile');if(q==='0')return false;if(q==='1'||window.Capacitor?.isNativePlatform?.())return true;return matchMedia('(pointer:coarse)').matches&&navigator.maxTouchPoints>0;}catch(e){return false}})();
+const mobileMode=(()=>{try{const q=new URLSearchParams(location.search).get('mobile');if(q==='0')return false;if(q==='1'||window.Capacitor?.isNativePlatform?.())return true;if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1))return true;return matchMedia('(pointer:coarse)').matches&&navigator.maxTouchPoints>0;}catch(e){return false}})();
 const mobileStick={id:null,x:0,y:0,amount:0};
 let mobileLastAim=null,mobileQBuffer=null,aimPointer=null,ultimateAim=null,qDirection=null; // Q aim independent of movement
 const mobilePresses=new Map();
