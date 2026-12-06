@@ -2,6 +2,8 @@
   "appId": "com.netherion.game",
   "appName": "Netherion",
   "webDir": "public",
-  "server": { "androidScheme": "http", "cleartext": true },
-  "android": { "allowMixedContent": true }
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
 }

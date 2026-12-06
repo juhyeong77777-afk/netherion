@@ -31,3 +31,15 @@
   13 runStats pvp key / model preload — ACCEPT.
   14 dangling sentence — ACCEPT (removed; party member queue -> error).
   15 verification gaps — ACCEPT: in-page kit smoke test, more e2e cases.
+
+## 최종 코드 검토 (2026-12-06, Claude 서브에이전트 — Codex 한도 초과로 대체, 사용자 지시 "클로드 코드로 검토해")
+범위: ccb819a..HEAD + 작업 트리. 판정: 치명 이슈 없음. `npm test` 12/12 통과, 인라인 스크립트 구문 오류 0.
+
+| # | 지적 | 처리 |
+|---|---|---|
+| 1 | README Node 18 표기 ↔ engines >=20, Capacitor CLI >=24 | 수정: 서버 20+, APK 빌드 24+ |
+| 2 | README의 dist/Netherion-debug.apk 없음 | 검토 시점 이후 빌드로 생성됨 (dist/ 는 git 제외) |
+| 3 | critsense가 shopStats().crit 상한에서 빠짐 | 수정: .06*lv('critsense') 추가 |
+| 4 | 영웅 전용 2칸 때문에 유니크 sig3/sig4가 1라운드부터 ~30% | 수정: 전용 풀에서 유니크 등급은 augWeight/레어가중치 확률로만 후보 → 1라운드 약 5%/개 |
+| 5 | allowMixedContent 불필요, http 평문 비밀번호 | allowMixedContent 제거, README에 https 권장 경고 |
+| 6 | Capacitor 패키지가 서버 dependencies | devDependencies로 이동, README에 --omit=dev 안내 |
