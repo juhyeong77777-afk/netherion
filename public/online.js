@@ -185,10 +185,17 @@ async function appGoogleLogin() {
     const id = await googleClientId();
     if (!id) return googleMsg('서버에 구글 로그인이 설정되지 않았습니다');
     const SL = window.Capacitor.registerPlugin('SocialLogin');
-    await SL.initialize({ google: { webClientId: id } });
-    const r = await SL.login({ provider: 'google', options: { scopes: ['email', 'profile'] } });
+    // 로그인에는 idToken만 필요하다. scopes를 넘기면 기본 MainActivity에서 플러그인이 무조건 거부하므로 넘기지 않는다
+    // (email·profile·openid는 기본으로 포함됨). 추가 권한 확인 단계도 건너뛴다.
+    await SL.initialize({ google: { webClientId: id, skipAuthOnlyAuthorizationAfterSignIn: true } });
+    const r = await SL.login({ provider: 'google', options: {} });
     sendGoogleToken(r && r.result && r.result.idToken);
-  } catch (e) { googleMsg('구글 로그인을 취소했거나 실패했습니다'); }
+  } catch (e) {
+    const m = String((e && e.message) || e || '');
+    if (/cancel/i.test(m)) return googleMsg('구글 로그인을 취소했습니다');
+    if (/developer console|28444|sha-?1/i.test(m)) return googleMsg('구글 로그인 설정 오류: 구글 클라우드에 이 앱(패키지·SHA-1)이 등록되지 않았습니다');
+    googleMsg('구글 로그인 실패: ' + (m || '알 수 없는 오류'));
+  }
 }
 // 구글로 처음 들어온 사람: 게임 이름 정하기
 function googleNameScreen(err) {
