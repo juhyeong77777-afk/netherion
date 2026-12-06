@@ -226,6 +226,9 @@ function applyAccountProgress(p, unlockAll) {
 const origSaveProgress = saveProgress;
 saveProgress = function () { origSaveProgress(); if (Net.ready) Net.send({ t: 'progress', progress: progressPayload() }); };
 
+// 웹(https)에서는 오프라인 캐시 등록 (앱·로컬 서버 제외)
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !Net.inApp()) navigator.serviceWorker.register('sw.js').catch(() => {});
+
 function playOffline() { Net.offline = true; startMenu(); }
 function logout() {
   Net.send({ t: 'logout' });
