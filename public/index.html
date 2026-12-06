@@ -80,6 +80,12 @@ button{font:inherit;cursor:pointer}
 .aug .itemart{width:100%;height:100%}
 .aug:has(.itemart){border:none;background:none;border-radius:.3em}
 .card.odd{border-color:#7ff0e0!important;box-shadow:0 0 .8em #3fbfb055}
+.card.aug-common{border-color:#a9b3c6}
+.card.aug-rare{border-color:#5aa9ff;box-shadow:0 0 .7em #5aa9ff55;background:linear-gradient(#14223a,#0a1120)}
+.card.aug-rare em{color:#8cc4ff}
+.card.aug-unique{border-color:#ffb545;box-shadow:0 0 1.1em #ffb54588;background:linear-gradient(#2b1d0b,#120c05)}
+.card.aug-unique em{color:#ffcf7a}
+.card.aug-unique .ico{color:#ffd58a;text-shadow:0 0 .5em #ffb545}
 .card strong{font-size:1.15em;color:#fff}
 .card small{color:#b9add8;line-height:1.5}
 .card em{font-style:normal;font-size:.75em;color:#f3d796;letter-spacing:.1em}
@@ -614,7 +620,7 @@ const heroMoving=()=>mobileMode?mobileStick.amount>0:!!moveTo;
 const relicRate=()=>{const permanent=(relic('windboots')?1.15:1)*(relic('rapidcannon')?1.25:1)*(1+.10*(hero.k.shopBow||0)),tempo=1+.12*(lv('tempo')+(isZer()?0:hero.k.shopRate||0));return Math.min(permanent,(1+SHOP_LIMITS.attack)/tempo)*(syn('frenzy')&&(hero.k.frenzyUntil||0)>clock?1.3:1);};
 function itemDmgMul(m){let f=1;if(odd('crown')&&coins>=20)f*=1.2;if(odd('glasscannon'))f*=1.35;if(odd('dice')&&hero.k.diceRoll==='up')f*=1.3;if(relic('voidstaff'))f*=1.2;if(relic('demonpact'))f*=1.3;if(relic('rage')&&(hero.k.rageUntil||0)>clock)f*=1.25;if(relic('executioner')&&m.elite)f*=1.25;
  if(relic('titanwill'))f*=1+.01*(hero.k.titanS||0);if((m.vulnT||0)>clock)f*=1.15;f*=1+.06*(hero.k.shopDmg||0)+.03*(hero.k.shopDoran||0)+.005*Math.min(30,Math.floor(hero.k.tearS||0));return f*Math.min(1,(1+SHOP_LIMITS.damage)/permanentDamageFactor());}
-function critChance(m){return Math.min(1,(relic('hellblade')?.25:0)+(odd('clover')?.08:0)+.10*(hero.k.shopGlove||0)+(syn('giant')&&(m.type==='boss'||m.elite)?.2:0));}
+function critChance(m){return Math.min(1,.06*lv('critsense')+(relic('hellblade')?.25:0)+(odd('clover')?.08:0)+.10*(hero.k.shopGlove||0)+(syn('giant')&&(m.type==='boss'||m.elite)?.2:0));}
 function itemTakenMul(){let f=Math.pow(.94,Math.min(4,hero.k.shopVest||0));if(odd('dice')&&hero.k.diceRoll==='down')f*=1.2;if(odd('turtle')&&clock-(hero.k.lastHurt||-9)<1)f*=.5;if(relic('halo'))f*=.88;if(relic('gargoyle')&&mobs.filter(o=>!o.dead&&Math.hypot(o.x-hero.x,o.y-hero.y)<160).length>=3)f*=.8;return f;}
 function lightningStrike(m,dmg){beams.push({x:m.x,y:m.y-1,u:m.x,v:m.y,z1:260,z2:m.h*.5,w:14,color:'#bfe6ff',t:.25,max:.25,big:true});rings.push({x:m.x,y:m.y,r:45,t:.25,max:.25,color:'#bfe6ff'});damage(m,dmg,'#bfe6ff',m.x,m.y,{storm:true,noKnock:true});}
 function treasureAI(m,dt,ax,ay,d){m.treasureT-=dt;if(m.treasureT<=0){m.dead=true;spark(m.x,m.y,30,'#ffe27a',16,220);toast('보물 고블린이 도망쳤다');return;}
@@ -633,6 +639,20 @@ Object.assign(EXTRA_AUGS,{
 });
 const SKILL_AUGS={qEcho:{name:'메아리 탄환',icon:'⟡',desc:l=>`Q 5회마다 추가 관통 파동 (피해 ${5*l})`},qTempo:{name:'연격 가속',icon:'»',desc:l=>`Q 4회마다 다음 Q 대기 시간 ${Math.min(55,15*l)}% 단축`},qMark:{name:'약점 포착',icon:'◎',desc:l=>`Q 적중 시 2초간 대상에게 추가 피해 ${5*l}% (대상별 3초 쿨타임)`},qPulse:{name:'전장의 맥동',icon:'✺',desc:l=>`Q 6회마다 주변 100 범위 피해 ${6*l}`},wGuard:{name:'수호의 연계',icon:'⛨',desc:l=>`W 사용 시 보호막 ${7*l} (2초, 5초 내부 쿨타임)`},wTempo:{name:'공격 태세',icon:'➤',desc:l=>`W 사용 후 2초 Q 공격속도 +${12*l}%`},wShock:{name:'방어의 파동',icon:'✹',desc:l=>`W 사용 시 주변 105 범위 피해 ${5*l} (4초 내부 쿨타임)`},wLink:{name:'기동 연계',icon:'↻',desc:l=>`W 사용 시 E 쿨타임 ${.35*l}초 감소 (3초 내부 쿨타임)`},eTrail:{name:'잔향의 궤적',icon:'➶',desc:l=>`E 사용 위치에서 0.45초 후 폭발 (피해 ${7*l}, 범위 90)`},eRush:{name:'질풍의 발걸음',icon:'»',desc:l=>`E 사용 후 1.5초 이동속도 +${10*l}%`},eLink:{name:'교차 연계',icon:'↻',desc:l=>`E 사용 시 W 쿨타임 ${.35*l}초 감소 (3초 내부 쿨타임)`},eFocus:{name:'도약의 결의',icon:'◆',desc:l=>`E 사용 후 2초 피해 +${6*l}%`},rPulse:{name:'궁극의 여진',icon:'✸',desc:l=>`R 사용 0.8초 후 주변 145 범위 추가 피해 ${9*l}`},rGuard:{name:'최후의 맹세',icon:'⛉',desc:l=>`R 사용 시 3초 받는 피해 ${8*l}% 감소`},rTempo:{name:'절정의 순간',icon:'✦',desc:l=>`R 사용 후 3초 Q 공격속도 +${10*l}%`},rLink:{name:'궁극 연쇄',icon:'◈',desc:l=>`R 사용 시 W와 E 쿨타임 각각 ${.5*l}초 감소`}};
 Object.assign(EXTRA_AUGS,SKILL_AUGS);
+// 새 증강 (일반: 응급 처치 / 레어: 치명 감각·처형자의 눈 / 유니크: 광전사의 피·불굴의 심장)
+Object.assign(EXTRA_AUGS,{
+ firstaid:{name:'응급 처치',icon:'✚',desc:l=>`라운드 시작 시 체력 ${10*l} 회복`},
+ critsense:{name:'치명 감각',icon:'✦',desc:l=>`치명타 확률 +${6*l}%`},
+ execute:{name:'처형자의 눈',icon:'⌖',desc:l=>`체력 35% 이하인 적에게 주는 피해 +${15*l}%`},
+ berserk:{name:'광전사의 피',icon:'♨',desc:l=>`잃은 체력 비율만큼 피해 증가 (최대 +${40*l}%, 최대 2단계)`},
+ laststand:{name:'불굴의 심장',icon:'❤',desc:()=>`라운드마다 1회, 쓰러질 피해를 받으면 버티고 체력 25% 회복 + 2초 무적`}
+});
+// 증강 등급: 좋은 증강일수록 높은 등급. 뽑기 가중치는 일반 > 레어 > 유니크 (유니크는 라운드가 갈수록 잘 나온다)
+const AUG_TIERS={common:{name:'일반',color:'#a9b3c6',w:6},rare:{name:'레어',color:'#5aa9ff',w:2.5},unique:{name:'유니크',color:'#ffb545',w:.45}};
+const AUG_TIER_OF={sharp:'rare',leech:'rare',tempo:'rare',titan:'rare',qEcho:'rare',qTempo:'rare',qMark:'rare',wTempo:'rare',eFocus:'rare',rPulse:'rare',rTempo:'rare',sig1:'rare',sig2:'rare',focus:'rare',charge:'rare',critsense:'rare',execute:'rare',
+ sig3:'unique',sig4:'unique',voidTwin:'unique',echo:'unique',chain:'unique',berserk:'unique',laststand:'unique'};
+const augTierKey=k=>AUG_TIER_OF[k]||'common',augTier=k=>AUG_TIERS[augTierKey(k)];
+function augWeight(k){const t=augTierKey(k);return t==='unique'?AUG_TIERS.unique.w+.12*Math.max(0,sr()-1):AUG_TIERS[t].w;}
 const THIRD={M02:['쌍둥이 태양','Q 파동을 0.18초 후 45% 피해로 한 번 더 발사'],M03:['상반된 원소','Q 시전 시 다른 속성의 작은 폭발도 추가'],F01:['검은 성벽','E 도착 지점에 65 범위 암흑 폭발'],F02:['연쇄 권격','E로 끌어온 적을 후속 충격파로 공격'],F03:['지진 강타','Q 착지 후 추가 지진파'],A01:['귀환의 심판','E 복귀 지점에 검기 폭발'],A02:['그림자 난무','분신이 존재하면 추가 수리검 2개'],A03:['비수의 꽃','Q 단검이 3개에서 5개로 증가'],T01:['대지의 균열','E 강타 후 0.26초 뒤 두 번째 파동'],T02:['거인의 충격','W 적중 방향에 추가 충격파'],T03:['피의 전염','Q 마력 줄기가 적 1명을 추가 관통'],R01:['삼중 별빛','Q 화살을 양옆으로 추가 발사'],R02:['파편 탄환','Q 적중 시 주변 적에게 파편 피해'],R03:['천체 공명','무기 전환 뒤 3초간 공격속도 증가'],N01:['정지된 우주','R 정지 시간 +0.35초'],N02:['음파 공명','표식 대상 재돌진 시 추가 파동'],N03:['황혼의 사냥','R 흡혈 비율 +10%'],N04:['죽음의 탄막','R 연사 탄환 +8발'],N05:['금간 대지','Q 내려찍기 범위 +25']};
 // v45 전용 증강 4번째: 영웅별로 한 스킬을 강화 (피해 +20%/단계, 재사용 대기 −8%/단계, Q는 공격 속도 +8%/단계)
 const SIG4={M02:['천벌의 낙뢰','R'],M03:['혜성 소환','R'],F01:['망각의 돌격','E'],F02:['무극권','Q'],F03:['대지 분쇄','Q'],A01:['귀족의 결투','R'],A02:['그림자 원반','R'],A03:['회전 칼날','E'],T01:['산사태','R'],T02:['폭주 기관','E'],T03:['혈월','R'],R01:['유성우의 사수','R'],R02:['고폭탄','W'],R03:['천체 공명포','Q'],N01:['시간 압축','Q'],N02:['폭풍 회축','W'],N03:['망령의 수확','Q'],N04:['탄창 확장','W'],N05:['처형 일격','Q']};
@@ -770,7 +790,7 @@ function startRound(){
  Object.assign(hero.k,{morgasRegenT:0,morgasRegenAcc:0,stab:0,fistCombo:0,giantPunchUntil:0,swag:0,sm:0,hook:null,giant:null,varkR:null,drainFx:[],drainPose:0,emp:false,returnAnchor:null,wall:0,sight:0,rain:0,rainT:0,blades:0,roll:0,rollAngle:0,slamT:0,snipe:null,still:0,eLock:0,meleeHealUntil:0,meleeHealUsed:0});
  bossPhase=false;bossDeadT=0;$('bossbar').hidden=true;
  if(hero.k.startBarrier>0){hero.barrier=Math.max(hero.barrier,hero.k.startBarrier);hero.barrierT=8;hero.k.startBarrier=0;texts.push({x:hero.x,y:hero.y,z:70,v:'전투 의지',t:1,max:1,color:'#ffe08a'});}
- hero.k.feastN=0;hero.k.indomUsed=false;hero.k.stasisUsed=false;hero.k.kissUsed=false;hero.k.titanS=0;roundEvent=null;
+ if(lv('firstaid'))heal(10*lv('firstaid'));hero.k.lastStandUsed=false;hero.k.feastN=0;hero.k.indomUsed=false;hero.k.stasisUsed=false;hero.k.kissUsed=false;hero.k.titanS=0;roundEvent=null;
  if(relic('holygrail')){hero.barrier=Math.max(hero.barrier||0,40);hero.barrierT=8;}
  fires=[];hero.k.bombT=odd('timebomb')?12:0;hero.k.batT=4;if(odd('crown'))coins=Math.max(0,coins-2);
  if(odd('dice')){hero.k.diceRoll=Math.random()<.5?'up':'down';texts.push({x:hero.x,y:hero.y,z:90,v:hero.k.diceRoll==='up'?'주사위: 피해 +30%':'주사위: 받는 피해 +20%',t:1.6,max:1.6,color:hero.k.diceRoll==='up'?'#b5ffb3':'#ff8a8a',big:true});}
@@ -794,17 +814,17 @@ function startBoss(){
 let pickLock=0,pickPool=null,pickBack=null;
 const PICK_LOCK=400;
 const pickOpen=()=>performance.now()>=pickLock;
-function augment(){const all=Object.keys(augDefs()).filter(augmentAvailable),common=all.filter(k=>k in CAUGS||k in EXTRA_AUGS),unique=all.filter(k=>!common.includes(k)),skill=common.filter(k=>k in SKILL_AUGS);const shuffle=a=>a.map(k=>[Math.random(),k]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);const first=shuffle(skill).slice(0,1);pickPool=[...first,...shuffle(common.filter(k=>!first.includes(k))).slice(0,2-first.length),...shuffle(unique).slice(0,2)];pickPool.push(...shuffle(all.filter(k=>!pickPool.includes(k))).slice(0,4-pickPool.length));if(!pickPool.length){coins+=8;return shop();}showPick()}
+function augment(){const all=Object.keys(augDefs()).filter(augmentAvailable),common=all.filter(k=>k in CAUGS||k in EXTRA_AUGS),unique=all.filter(k=>!common.includes(k)),skill=common.filter(k=>k in SKILL_AUGS);const shuffle=a=>a.map(k=>[-Math.log(1-Math.random())/augWeight(k),k]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);const first=shuffle(skill).slice(0,1);pickPool=[...first,...shuffle(common.filter(k=>!first.includes(k))).slice(0,2-first.length),...shuffle(unique).slice(0,2)];pickPool.push(...shuffle(all.filter(k=>!pickPool.includes(k))).slice(0,4-pickPool.length));if(!pickPool.length){coins+=8;return shop();}showPick()}
 function showPick(){
  pickBack=null;
  menu('pick','증강 선택','AUGMENT',`라운드 ${round} 종료 · 증강을 하나 고른다. 같은 증강을 다시 고르면 단계가 오른다.`,
-  pickPool.map(k=>{const A=augDefs(),l=aug[k]+1;return card('',A[k].icon,A[k].name,A[k].desc(l)+synHint(k),(k in CAUGS||k in EXTRA_AUGS?'공용':'전용')+' · '+(l>1?l+'단계':'신규'),()=>{if(pickOpen())confirmPick(k)})}));
+  pickPool.map(k=>{const A=augDefs(),l=aug[k]+1;return card('aug-'+augTierKey(k),A[k].icon,A[k].name,A[k].desc(l)+synHint(k),augTier(k).name+' · '+(k in CAUGS||k in EXTRA_AUGS?'공용':'전용')+' · '+(l>1?l+'단계':'신규'),()=>{if(pickOpen())confirmPick(k)})}));
  if(hero.k.rerolls>0)$('choices').append(btn('다시 뽑기 · '+hero.k.rerolls+'회',()=>{if(pickOpen()){hero.k.rerolls--;augment()}}));
  pickLock=performance.now()+PICK_LOCK;
 }
 function applyAug(k){if(!augmentAvailable(k))return;const A=augDefs(),before=Object.keys(SYNERGY).filter(syn);aug[k]++;if(A[k].apply)A[k].apply();clampShopHealth();for(const id of Object.keys(SYNERGY))if(syn(id)&&!before.includes(id))toast('시너지 발동 · '+SYNERGY[id].name);renderAugs();}
 function confirmPick(k){
- const A=augDefs(),l=aug[k]+1,preview=card('preview',A[k].icon,A[k].name,A[k].desc(l),l>1?l+'단계':'신규',null,false);
+ const A=augDefs(),l=aug[k]+1,preview=card('preview aug-'+augTierKey(k),A[k].icon,A[k].name,A[k].desc(l),augTier(k).name+' · '+(l>1?l+'단계':'신규'),null,false);
  preview.tabIndex=-1;
  const yes=btn('예',()=>{if(!pickOpen())return;pickBack=null;applyAug(k);shop()});
  const back=btn('돌아가기',()=>{if(pickOpen())showPick()});back.classList.add('back');
@@ -825,7 +845,7 @@ function confirmPick(k){
  function anyFull(ids){return ids.some(statFull);}
  function shopBlock(id,it){if(id==='potion'&&hero.hp>=hero.maxHp)return '체력 가득 참';if(it?.blocked&&it.blocked())return '최대치 도달';const keys={radiant:['damage'],longsword:['damage'],recurve:['attack'],boots:['move'],amulet:['health'],glove:['crit'],fang:['leech'],leap:['R02','R03'].includes(hero.id)?['attack']:['e'],orbit:['r'],crystal:['w'],vest:['vest'],will:['shield'],token:['token'],cull:['cull'],doran:['damage','health']}[id];return keys&&anyFull(keys)?'최대치 도달':'';}
  function oddShopBlock(id){return anyFull(({clover:['crit'],glasscannon:['damage'],crown:['damage'],cowardboots:['move'],souljar:['health']})[id]||[]);}
- function augmentAvailable(k){if(['sig3','voidTwin'].includes(k)&&lv(k)>0||k in SKILL_AUGS&&lv(k)>=3)return false;if(k==='haste')return lv(k)<7&&!statFull('haste');const stat={sharp:'damage',tempo:'attack',gale:'move',vigor:'health',leech:'leech'}[k];return !stat||!statFull(stat);}
+ function augmentAvailable(k){if(['sig3','voidTwin','laststand'].includes(k)&&lv(k)>0||k==='berserk'&&lv(k)>=2||k in SKILL_AUGS&&lv(k)>=3)return false;if(k==='haste')return lv(k)<7&&!statFull('haste');const stat={sharp:'damage',tempo:'attack',gale:'move',vigor:'health',leech:'leech',critsense:'crit'}[k];return !stat||!statFull(stat);}
  function relicAvailable(id){if(hero.k.relics?.[id])return false;const keys=({worldheart:['health'],holygrail:['health'],voidstaff:['damage'],demonpact:['damage'],hellblade:['crit'],bloodkiss:['leech'],windboots:['move','attack'],rapidcannon:['attack'],hourglass:['haste']})[id]||[];return !anyFull(keys);}
  function clampShopHealth(){hero.maxHp=Math.min(SHOP_LIMITS.health,hero.maxHp);hero.hp=Math.min(hero.hp,hero.maxHp);}
 
@@ -971,7 +991,7 @@ function damage(m,dmg,color,fromX,fromY,opt){
  if(m.dead||(m.transitionUntil||0)>clock)return null;
  if(m.pvp)return pvpDamage(m,dmg,color,fromX,fromY,opt);   // 상대 플레이어: 피해를 서버로 보낸다
  if(isZer())dmg*=prodBuff('dmg');if((m.skillMarkUntil||0)>clock)dmg*=1+.05*lv('qMark');if(m.type==='boss'&&(m.openUntil||0)>clock)dmg*=1.25;if(m.type==='boss'&&lv('titan'))dmg=Math.round(dmg*(1+.12*lv('titan')));if(dailyMod('glass'))dmg*=1.3;dmg*=HERO_TUNE[hero.id]||1;
- dmg*=itemDmgMul(m);if(odd('pennib')&&curSkill==='Q'&&hero.k.penN===0&&!(opt&&opt.storm)){dmg*=3;texts.push({x:m.x,y:m.y,z:m.h*ART+40,v:'펜촉 ×3',t:.7,max:.7,color:'#c7d2ff',big:true});}
+ dmg*=itemDmgMul(m);if(lv('execute')&&m.hp<=m.max*.35)dmg*=1+.15*lv('execute');if(lv('berserk'))dmg*=1+.4*lv('berserk')*clamp(1-hero.hp/hero.maxHp,0,1);if(odd('pennib')&&curSkill==='Q'&&hero.k.penN===0&&!(opt&&opt.storm)){dmg*=3;texts.push({x:m.x,y:m.y,z:m.h*ART+40,v:'펜촉 ×3',t:.7,max:.7,color:'#c7d2ff',big:true});}
  let crit=false;if(Math.random()<critChance(m)){dmg*=2;crit=true;}
  if(relic('titanwill')&&(hero.k.titanS||0)<25)hero.k.titanS=(hero.k.titanS||0)+.25;
  if(m.specialRole==='shieldling'&&!(m.roleWind>0)&&Math.cos(Math.atan2(fromY-m.y,fromX-m.x)-m.ang)>.4)dmg*=.65;
@@ -2037,6 +2057,7 @@ function update(dt){
  if(isZer()&&hero.barrierT>0){hero.barrierT-=dt;if(hero.barrierT<=0)hero.barrier=0;}hero.shield=shieldUsed?0:Math.max(0,shieldF-dt);   // 보호막 타이머는 프레임 끝에서 한 번만
  if(pvp)pvpTick(dt);
  if(dying){hero.iframes=Math.max(hero.iframes,.1);bossDeadT-=dt;if(bossDeadT<=1e-9){bossDeadT=0;if(round===ROUNDS&&!endless)return end(true);hero.hp=Math.min(hero.maxHp,hero.hp+hero.maxHp*.15);relicPending=true;return roundOver()}}
+ if(hero.hp<=0&&lv('laststand')&&!hero.k.lastStandUsed){hero.k.lastStandUsed=true;hero.hp=1;heal(hero.maxHp*.25);hero.iframes=2;rings.push({x:hero.x,y:hero.y,r:120,t:.6,max:.6,color:'#ffb545'});toast('불굴의 심장 · 버텼다!');}
  if(hero.hp<=0&&relic('phoenix')&&!hero.k.phoenixUsed){hero.k.phoenixUsed=true;hero.hp=hero.maxHp*.4;hero.iframes=2;rings.push({x:hero.x,y:hero.y,r:160,t:.6,max:.6,color:'#ffb347'});spark(hero.x,hero.y,30,'#ffd27a',40,320);toast('불사조 깃털 · 부활!');}
  if(hero.hp<=0){hero.hp=0;if(pvp){pvpLocalDeath();return;}return end(false)}
  if(bossPhase)return;   // 보스전: 시간 제한·증강 없음
@@ -2902,7 +2923,7 @@ function drawCursor(){
 
 // ───────── HUD ─────────
 function renderAugs(){
- const A=augDefs();const mk=(t,h,col)=>{const d=document.createElement('div');d.className='aug';d.title=t;d.innerHTML=h;if(col)d.style.cssText='border-color:'+col+';color:'+col;return d};$('augs').replaceChildren(...Object.keys(aug).filter(k=>aug[k]).map(k=>mk(A[k].name,A[k].icon+(aug[k]>1?`<sub>${aug[k]}</sub>`:''))),...Object.keys(SYNERGY).filter(syn).map(id=>mk('시너지 · '+SYNERGY[id].name,'◈','#ffd36b')),...Object.keys(hero&&hero.k.relics||{}).map(id=>mk('보스 아이템 · '+RELICS[id].name,RELICS[id].icon,'#ff9a6b')),...Object.keys(hero&&hero.k.odd||{}).map(id=>mk('특이 아이템 · '+ODD_ITEMS[id].name,ODD_ITEMS[id].icon,'#7ff0e0')),...(hero?.k.evo||[]).map(i=>mk('진화 · '+EVO_NAMES[hero.id][i],['✦','⛨','✸'][i],'#95e4ff')));
+ const A=augDefs();const mk=(t,h,col)=>{const d=document.createElement('div');d.className='aug';d.title=t;d.innerHTML=h;if(col)d.style.cssText='border-color:'+col+';color:'+col;return d};$('augs').replaceChildren(...Object.keys(aug).filter(k=>aug[k]&&A[k]).map(k=>mk(augTier(k).name+' · '+A[k].name,A[k].icon+(aug[k]>1?`<sub>${aug[k]}</sub>`:''),augTier(k).color)),...Object.keys(SYNERGY).filter(syn).map(id=>mk('시너지 · '+SYNERGY[id].name,'◈','#ffd36b')),...Object.keys(hero&&hero.k.relics||{}).map(id=>mk('보스 아이템 · '+RELICS[id].name,RELICS[id].icon,'#ff9a6b')),...Object.keys(hero&&hero.k.odd||{}).map(id=>mk('특이 아이템 · '+ODD_ITEMS[id].name,ODD_ITEMS[id].icon,'#7ff0e0')),...(hero?.k.evo||[]).map(i=>mk('진화 · '+EVO_NAMES[hero.id][i],['✦','⛨','✸'][i],'#95e4ff')));
 }
 // 선택 캐릭터에 맞춘 HUD: 초상·스킬 아이콘 (M01은 기존 SVG)
 const SLOT_SVG={};for(const id of ['slotQ','slotW','slotE','slotR'])SLOT_SVG[id]=$(id).querySelector('svg').outerHTML;
