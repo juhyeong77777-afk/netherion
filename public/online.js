@@ -184,11 +184,14 @@ async function appGoogleLogin() {
   try {
     const id = await googleClientId();
     if (!id) return googleMsg('서버에 구글 로그인이 설정되지 않았습니다');
-    const SL = window.Capacitor.registerPlugin('SocialLogin');
+    // @capacitor/core를 번들하지 않아서 window.Capacitor에는 registerPlugin이 없다(네이티브 브리지만 있음).
+    // 브리지의 nativePromise로 플러그인 메서드를 직접 부른다.
+    const C = window.Capacitor;
+    const SL = (method, opts) => C.registerPlugin ? C.registerPlugin('SocialLogin')[method](opts) : C.nativePromise('SocialLogin', method, opts);
     // 로그인에는 idToken만 필요하다. scopes를 넘기면 기본 MainActivity에서 플러그인이 무조건 거부하므로 넘기지 않는다
     // (email·profile·openid는 기본으로 포함됨). 추가 권한 확인 단계도 건너뛴다.
-    await SL.initialize({ google: { webClientId: id, skipAuthOnlyAuthorizationAfterSignIn: true } });
-    const r = await SL.login({ provider: 'google', options: {} });
+    await SL('initialize', { google: { webClientId: id, skipAuthOnlyAuthorizationAfterSignIn: true } });
+    const r = await SL('login', { provider: 'google', options: {} });
     sendGoogleToken(r && r.result && r.result.idToken);
   } catch (e) {
     const m = String((e && e.message) || e || '');
