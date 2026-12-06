@@ -80,12 +80,13 @@ button{font:inherit;cursor:pointer}
 .aug .itemart{width:100%;height:100%}
 .aug:has(.itemart){border:none;background:none;border-radius:.3em}
 .card.odd{border-color:#7ff0e0!important;box-shadow:0 0 .8em #3fbfb055}
-.card.aug-common{border-color:#a9b3c6}
+.card.aug-common{border-color:#9aa0aa;background:linear-gradient(#1b1d22,#0e0f12)}
+.card.aug-common em{color:#b9bec7}
 .card.aug-rare{border-color:#5aa9ff;box-shadow:0 0 .7em #5aa9ff55;background:linear-gradient(#14223a,#0a1120)}
 .card.aug-rare em{color:#8cc4ff}
-.card.aug-unique{border-color:#ffb545;box-shadow:0 0 1.1em #ffb54588;background:linear-gradient(#2b1d0b,#120c05)}
-.card.aug-unique em{color:#ffcf7a}
-.card.aug-unique .ico{color:#ffd58a;text-shadow:0 0 .5em #ffb545}
+.card.aug-unique{border-color:#b46cff;box-shadow:0 0 1.1em #b46cff88;background:linear-gradient(#241338,#0f0819)}
+.card.aug-unique em{color:#d3a8ff}
+.card.aug-unique .ico{color:#dcb8ff;text-shadow:0 0 .5em #b46cff}
 .card strong{font-size:1.15em;color:#fff}
 .card small{color:#b9add8;line-height:1.5}
 .card em{font-style:normal;font-size:.75em;color:#f3d796;letter-spacing:.1em}
@@ -648,7 +649,7 @@ Object.assign(EXTRA_AUGS,{
  laststand:{name:'불굴의 심장',icon:'❤',desc:()=>`라운드마다 1회, 쓰러질 피해를 받으면 버티고 체력 25% 회복 + 2초 무적`}
 });
 // 증강 등급: 좋은 증강일수록 높은 등급. 뽑기 가중치는 일반 > 레어 > 유니크 (유니크는 라운드가 갈수록 잘 나온다)
-const AUG_TIERS={common:{name:'일반',color:'#a9b3c6',w:6},rare:{name:'레어',color:'#5aa9ff',w:2.5},unique:{name:'유니크',color:'#ffb545',w:.45}};
+const AUG_TIERS={common:{name:'일반',color:'#a9b3c6',w:6},rare:{name:'레어',color:'#5aa9ff',w:2.5},unique:{name:'유니크',color:'#b46cff',w:.45}};
 const AUG_TIER_OF={sharp:'rare',leech:'rare',tempo:'rare',titan:'rare',qEcho:'rare',qTempo:'rare',qMark:'rare',wTempo:'rare',eFocus:'rare',rPulse:'rare',rTempo:'rare',sig1:'rare',sig2:'rare',focus:'rare',charge:'rare',critsense:'rare',execute:'rare',
  sig3:'unique',sig4:'unique',voidTwin:'unique',echo:'unique',chain:'unique',berserk:'unique',laststand:'unique'};
 const augTierKey=k=>AUG_TIER_OF[k]||'common',augTier=k=>AUG_TIERS[augTierKey(k)];
@@ -2057,7 +2058,7 @@ function update(dt){
  if(isZer()&&hero.barrierT>0){hero.barrierT-=dt;if(hero.barrierT<=0)hero.barrier=0;}hero.shield=shieldUsed?0:Math.max(0,shieldF-dt);   // 보호막 타이머는 프레임 끝에서 한 번만
  if(pvp)pvpTick(dt);
  if(dying){hero.iframes=Math.max(hero.iframes,.1);bossDeadT-=dt;if(bossDeadT<=1e-9){bossDeadT=0;if(round===ROUNDS&&!endless)return end(true);hero.hp=Math.min(hero.maxHp,hero.hp+hero.maxHp*.15);relicPending=true;return roundOver()}}
- if(hero.hp<=0&&lv('laststand')&&!hero.k.lastStandUsed){hero.k.lastStandUsed=true;hero.hp=1;heal(hero.maxHp*.25);hero.iframes=2;rings.push({x:hero.x,y:hero.y,r:120,t:.6,max:.6,color:'#ffb545'});toast('불굴의 심장 · 버텼다!');}
+ if(hero.hp<=0&&lv('laststand')&&!hero.k.lastStandUsed){hero.k.lastStandUsed=true;hero.hp=1;heal(hero.maxHp*.25);hero.iframes=2;rings.push({x:hero.x,y:hero.y,r:120,t:.6,max:.6,color:'#b46cff'});toast('불굴의 심장 · 버텼다!');}
  if(hero.hp<=0&&relic('phoenix')&&!hero.k.phoenixUsed){hero.k.phoenixUsed=true;hero.hp=hero.maxHp*.4;hero.iframes=2;rings.push({x:hero.x,y:hero.y,r:160,t:.6,max:.6,color:'#ffb347'});spark(hero.x,hero.y,30,'#ffd27a',40,320);toast('불사조 깃털 · 부활!');}
  if(hero.hp<=0){hero.hp=0;if(pvp){pvpLocalDeath();return;}return end(false)}
  if(bossPhase)return;   // 보스전: 시간 제한·증강 없음
