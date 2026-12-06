@@ -302,7 +302,7 @@ function createServer(opts = {}) {
         if (!me) return;
         me.hp = num(msg.hp, me.hp); me.maxHp = Math.max(1, num(msg.maxHp, me.maxHp));
         const out = { t: 'state', name: c.name };
-        for (const k of ['x', 'y', 'ang', 'vel', 'hp', 'maxHp', 'vt', 'vm', 'z', 'sh']) out[k] = num(msg[k]);
+        for (const k of ['x', 'y', 'ang', 'vel', 'hp', 'maxHp', 'vt', 'vm', 'z', 'sh', 'invis', 'dead']) out[k] = num(msg[k]);
         out.vs = str(msg.vs, 2); out.cc = str(msg.cc, 8);
         if (Array.isArray(msg.shots)) out.shots = msg.shots.slice(0, 12).map(s => ({ x: num(s && s.x), y: num(s && s.y), c: str(s && s.c, 9) }));
         return broadcast(c.match, out, c);
