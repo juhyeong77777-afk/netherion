@@ -7,6 +7,8 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { normalizeName, nameError, passwordError } = require('./lib/names');
 const { pair1v1, form3v3, clampHit, timeoutWinner, HITS_PER_SEC } = require('./lib/match');
+const { createVerifier } = require('./lib/google');
+const envList = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
 
 const PUBLIC = path.join(__dirname, 'public');
 const MATCH_SECONDS = 180, COUNTDOWN_MS = 3500, PARTY_MAX = 3;
@@ -20,9 +22,13 @@ class UserStore {
     this.users = Object.create(null);
     try { const raw = JSON.parse(fs.readFileSync(file, 'utf8')).users || {}; for (const k of Object.keys(raw)) this.users[k] = raw[k]; } catch (e) { /* 새 저장소 */ }
     this.byToken = new Map();
-    for (const [name, u] of Object.entries(this.users)) if (u.token) this.byToken.set(u.token, name);
+    this.byGoogle = new Map();   // 구글 sub -> 이름
+    for (const [name, u] of Object.entries(this.users)) { if (u.token) this.byToken.set(u.token, name); if (u.google) this.byGoogle.set(u.google, name); }
+    this.saveT = null;
   }
+  saveSoon() { if (!this.saveT) this.saveT = setTimeout(() => { this.saveT = null; this.save(); }, 2000); }
   save() {
+    if (this.saveT) { clearTimeout(this.saveT); this.saveT = null; }
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.' + process.pid + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ users: this.users }));
@@ -52,9 +58,45 @@ class UserStore {
     const name = normalizeName(rawName);
     const u = this.users[name] || null;
     if (!u || typeof pw !== 'string') return { err: '이름 또는 비밀번호가 틀렸습니다' };
+    if (!u.hash) return { err: '구글로 가입한 계정입니다. 구글 로그인을 쓰세요' };
     const a = Buffer.from(await UserStore.hash(pw, u.salt), 'hex'), b = Buffer.from(u.hash, 'hex');
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { err: '이름 또는 비밀번호가 틀렸습니다' };
     return { name, token: this.newToken(name) };
+  }
+  // 구글 계정: 이미 연결된 이름이 있으면 로그인, 없으면 {need:'name'}
+  googleLogin(g) {
+    const name = this.byGoogle.get(g.sub);
+    if (!name || !this.users[name]) return { need: 'name' };
+    if (g.email) this.users[name].gmail = g.email;
+    return { name, token: this.newToken(name) };
+  }
+  googleSignup(g, rawName) {
+    if (this.byGoogle.has(g.sub)) return this.googleLogin(g);
+    const name = normalizeName(rawName);
+    const err = nameError(name);
+    if (err) return { err };
+    if (this.users[name]) return { err: '이미 사용 중인 이름입니다' };
+    this.users[name] = { salt: null, hash: null, google: g.sub, gmail: g.email || '', created: Date.now() };
+    this.byGoogle.set(g.sub, name);
+    return { name, token: this.newToken(name) };
+  }
+  // 챕터 진행: 계정에 저장 (깬 챕터는 OR, 무한 모드 기록은 최대값)
+  progress(name) {
+    const p = (this.users[name] && this.users[name].progress) || {};
+    const out = { endlessBest: Math.max(0, Number(p.endlessBest) || 0) };
+    for (let i = 1; i <= 7; i++) out['cleared' + i] = p['cleared' + i] === true;
+    return out;
+  }
+  mergeProgress(name, p) {
+    const u = this.users[name];
+    if (!u || !p || typeof p !== 'object') return this.progress(name);
+    const cur = this.progress(name);
+    let changed = false;
+    for (let i = 1; i <= 7; i++) if (p['cleared' + i] === true && !cur['cleared' + i]) { cur['cleared' + i] = true; changed = true; }
+    const eb = Math.min(1e6, Math.max(0, Math.floor(Number(p.endlessBest) || 0)));
+    if (eb > cur.endlessBest) { cur.endlessBest = eb; changed = true; }
+    if (changed) { u.progress = cur; this.saveSoon(); }
+    return cur;
   }
   resume(token) {
     if (typeof token !== 'string') return { err: '세션이 만료되었습니다' };
@@ -77,6 +119,11 @@ function createServer(opts = {}) {
   const loginFails = new Map();      // 'ip:..' 또는 'name:..' -> [timestamps]
   const signups = new Map();         // ip -> [timestamps]
   const trustProxy = opts.trustProxy ?? process.env.TRUST_PROXY === '1';
+  // 구글 로그인: GOOGLE_CLIENT_ID(웹 클라이언트 ID, 쉼표로 여러 개) / 관리자: ADMIN_EMAILS(쉼표) → 모든 챕터 열림
+  const googleIds = opts.googleClientIds || envList(process.env.GOOGLE_CLIENT_ID);
+  const adminEmails = new Set((opts.adminEmails || envList(process.env.ADMIN_EMAILS)).map(e => e.toLowerCase()));
+  const verifyGoogle = opts.verifyGoogle || createVerifier({ audiences: googleIds });
+  const isAdmin = name => { const u = store.users[name]; return !!(u && u.google && u.gmail && adminEmails.has(u.gmail)); };
   let seq = 0;
   const nid = p => p + (++seq).toString(36) + crypto.randomBytes(3).toString('hex');
 
@@ -86,6 +133,7 @@ function createServer(opts = {}) {
     try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (e) { res.writeHead(400); return res.end(); }
     if (p === '/') p = '/index.html';
     if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+    if (p === '/config.json') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-cache' }); return res.end(JSON.stringify({ googleClientId: googleIds[0] || '' })); }
     const file = path.normalize(path.join(PUBLIC, p));
     if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
     fs.stat(file, (err, st) => {
@@ -221,7 +269,8 @@ function createServer(opts = {}) {
     if (old && old !== c) { send(old, { t: 'kicked', msg: '다른 곳에서 로그인했습니다' }); dropClient(old); try { old.ws.close(); } catch (e) {} }
     c.name = r.name;
     online.set(r.name, c);
-    send(c, { t: 'authOk', name: r.name, token: r.token, online: online.size });
+    c.pendingGoogle = null;
+    send(c, { t: 'authOk', name: r.name, token: r.token, online: online.size, google: !!store.users[r.name].google, progress: store.progress(r.name), unlockAll: isAdmin(r.name) });
   }
 
   function onMessage(c, msg) {
@@ -238,6 +287,28 @@ function createServer(opts = {}) {
         return store.signup(msg.name, msg.pw).then(r => { if (!r.err) s.push(now); authed(c, r); }).catch(() => send(c, { t: 'authErr', msg: '서버 오류' })).finally(() => { c.authBusy = false; });
       }
       if (t === 'resume') return authed(c, store.resume(msg.token));
+      if (t === 'google') {
+        const ipF = recent('ip:' + c.ip);
+        if (ipF.length >= 30) return send(c, { t: 'authErr', msg: '로그인 시도가 너무 많습니다. 5분 뒤에 다시 시도하세요' });
+        c.authBusy = true;
+        return verifyGoogle(msg.idToken).then(g => {
+          if (g.err) { ipF.push(now); return send(c, { t: 'authErr', msg: g.err }); }
+          const r = store.googleLogin(g);
+          if (r.need) { c.pendingGoogle = { sub: g.sub, email: g.email, until: Date.now() + 10 * 60 * 1000 }; return send(c, { t: 'googleName', suggest: '' }); }
+          authed(c, r);
+        }).catch(() => send(c, { t: 'authErr', msg: '서버 오류' })).finally(() => { c.authBusy = false; });
+      }
+      if (t === 'googleSignup') {
+        const g = c.pendingGoogle;
+        if (!g || Date.now() > g.until) { c.pendingGoogle = null; return send(c, { t: 'authErr', msg: '구글 로그인을 다시 해 주세요' }); }
+        const s = (signups.get(c.ip) || []).filter(x => now - x < 60 * 60 * 1000);
+        signups.set(c.ip, s);
+        if (s.length >= 20) return send(c, { t: 'authErr', msg: '가입 시도가 너무 많습니다. 잠시 뒤에 다시 시도하세요' });
+        const r = store.googleSignup(g, msg.name);
+        if (r.err) return send(c, { t: 'googleName', err: r.err });
+        s.push(now);
+        return authed(c, r);
+      }
       if (t === 'login') {
         const ipF = recent('ip:' + c.ip), nameF = recent('name:' + normalizeName(msg.name));
         if (ipF.length >= 30 || nameF.length >= 10) return send(c, { t: 'authErr', msg: '로그인 시도가 너무 많습니다. 5분 뒤에 다시 시도하세요' });
@@ -248,6 +319,7 @@ function createServer(opts = {}) {
     }
     switch (t) {
       case 'logout': store.logout(c.name); dropClient(c); return send(c, { t: 'loggedOut' });
+      case 'progress': return send(c, { t: 'progress', progress: store.mergeProgress(c.name, msg.progress), unlockAll: isAdmin(c.name) });
       case 'setHero': if (typeof msg.heroId === 'string' && /^[A-Z][0-9]{2}$/.test(msg.heroId)) { c.heroId = msg.heroId; const p = partyOf(c); if (p) sendParty(p); } return;
       case 'queue': {
         const mode = msg.mode === '3v3' ? '3v3' : '1v1';
@@ -377,7 +449,7 @@ function createServer(opts = {}) {
   }, 30000);
   wss.on('connection', ws => { ws._nAlive = true; ws.on('pong', () => { ws._nAlive = true; }); });
 
-  function close() { clearInterval(tick); clearInterval(heartbeat); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); }
+  function close() { if (store.saveT) store.save(); clearInterval(tick); clearInterval(heartbeat); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); }
   return { server, wss, close, store, _state: { online, parties, queues, matches } };
 }
 
@@ -385,6 +457,8 @@ module.exports = { createServer, UserStore };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
-  const { server } = createServer();
-  server.listen(port, () => console.log('Netherion 서버 실행 중: http://localhost:' + port));
+  const srv = createServer();
+  srv.server.listen(port, () => console.log('Netherion 서버 실행 중: http://localhost:' + port));
+  // 호스팅 재시작(SIGTERM) 때 저장 대기 중인 진행을 디스크에 쓰고 끝낸다
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { try { srv.close(); } catch (e) {} process.exit(0); });
 }

@@ -8,6 +8,7 @@ const PVP_DMG = 0.55;          // 영웅 스킬은 몹 기준이라 플레이어
 // 영웅별 대전 피해 배율: 20명 전 조합(190경기) 시뮬레이션으로 승률 40~60% 를 목표로 맞춘 값 (docs/BALANCE.md, tools/balance-model.js)
 const PVP_TUNE = { M01: 1.8, M02: 1.55, M03: 1.1, F01: 0.85, F02: 0.4, F03: 1.15, A01: 0.9, A02: 1.45, A03: 0.75, T01: 1.8, T02: 0.75, T03: 0.95, R01: 0.8, R02: 1, R03: 1.55, N01: 1.05, N02: 1.55, N03: 1.8, N04: 1.8, N05: 0.9 };
 const SEND_HZ = 20, INTERP_MS = 100;
+const CFG = window.NETHERION_CONFIG || {};   // public/config.js: 기본 서버 주소·구글 클라이언트 ID
 const SESSION_KEY = 'netherion.session', SERVER_KEY = 'netherion.server', PVP_HERO_KEY = 'netherion.pvpHero';
 const esc = s => String(s).replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' })[c]);
 function nameErrorClient(raw) {
@@ -58,8 +59,9 @@ const Net = {
   party: { leader: null, members: [] }, queue: null, queueSince: 0, invites: [], heroId: lsGet(PVP_HERO_KEY) || null,
   pending: null, reconnectT: null, lastErr: '',
   inApp() { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); },
-  needsServerUrl() { return this.inApp() || !/^https?:$/.test(location.protocol); },
+  needsServerUrl() { return !CFG.server && (this.inApp() || !/^https?:$/.test(location.protocol)); },
   baseUrl() {
+    if (CFG.server) return String(CFG.server).replace(/\/+$/, '');
     if (!this.needsServerUrl()) return location.origin;
     const s = (lsGet(SERVER_KEY) || '').trim().replace(/\/+$/, '');
     return s || null;
@@ -104,6 +106,7 @@ function authScreen(mode = 'login', msg = '') {
       <input class="netin" id="netPw" type="password" placeholder="비밀번호 (4자 이상)" autocomplete="${signup ? 'new-password' : 'current-password'}">
       ${signup ? '<input class="netin" id="netPw2" type="password" placeholder="비밀번호 확인" autocomplete="new-password">' : ''}
       <div class="netmsg" id="netMsg"></div>
+      <div id="netGoogle" style="min-height:2.6em;display:flex;justify-content:center;margin:.2em 0"></div>
       ${signup ? '<small style="color:#9aa6bb">이름: 영어 소문자 · 숫자 · 한글 · 특수기호, 2~10자, 중복 불가</small>' : ''}
     </div>`,
     [btn(signup ? '가입하기' : '로그인', () => submitAuth(mode)),
@@ -115,16 +118,12 @@ function authScreen(mode = 'login', msg = '') {
   nameIn.addEventListener('input', () => { if (signup) { const e = nameErrorClient(nameIn.value); $('netMsg').textContent = nameIn.value && e ? e : ''; } });
   for (const id of ['netServer', 'netName', 'netPw', 'netPw2']) { const el = $(id); if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitAuth(mode); } }); }
   (needUrl && !$('netServer').value ? $('netServer') : nameIn).focus({ preventScroll: true });
+  mountGoogleButton(signup);
 }
 function submitAuth(mode) {
   const name = $('netName').value.normalize('NFC'), pw = $('netPw').value, msgEl = $('netMsg');
   msgEl.classList.remove('netok');
-  if (Net.needsServerUrl()) {
-    const u = $('netServer').value.trim();
-    if (!/^https?:\/\/[^\s/]+/i.test(u)) { msgEl.textContent = '서버 주소를 http:// 또는 https:// 로 입력하세요'; return; }
-    if (u.replace(/\/+$/, '') !== (lsGet(SERVER_KEY) || '') && Net.ws) { try { Net.ws.close(); } catch (e) {} }
-    lsSet(SERVER_KEY, u.replace(/\/+$/, ''));
-  }
+  if (!applyServerField()) return;
   const err = mode === 'signup' ? nameErrorClient(name) : (name ? null : '이름을 입력하세요');
   if (err) { msgEl.textContent = err; return; }
   if ([...pw].length < 4) { msgEl.textContent = '비밀번호는 4자 이상이어야 합니다'; return; }
@@ -135,10 +134,102 @@ function submitAuth(mode) {
     Net.send({ t: mode === 'signup' ? 'signup' : 'login', name, pw });
   });
 }
+function applyServerField() {
+  if (!Net.needsServerUrl()) return true;
+  const u = $('netServer').value.trim();
+  if (!/^https?:\/\/[^\s/]+/i.test(u)) { $('netMsg').classList.remove('netok'); $('netMsg').textContent = '서버 주소를 http:// 또는 https:// 로 입력하세요'; return false; }
+  if (u.replace(/\/+$/, '') !== (lsGet(SERVER_KEY) || '') && Net.ws) { try { Net.ws.close(); } catch (e) {} }
+  lsSet(SERVER_KEY, u.replace(/\/+$/, ''));
+  return true;
+}
+
+// ───────── 구글 로그인 ─────────
+// 웹: 구글 공식 버튼(GIS). 안드로이드 앱: 네이티브 플러그인(@capgo/capacitor-social-login).
+let googleIdCache = null;
+async function googleClientId() {
+  if (CFG.googleClientId) return CFG.googleClientId;
+  if (googleIdCache) return googleIdCache;
+  const b = Net.baseUrl(); if (!b) return '';
+  try { const r = await fetch(b + '/config.json', { cache: 'no-store' }); googleIdCache = (await r.json()).googleClientId || ''; } catch (e) { return ''; }
+  return googleIdCache;
+}
+function loadScript(src) {
+  return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+}
+function googleMsg(t, ok) { const el = $('netMsg'); if (!el) return; el.classList.toggle('netok', !!ok); el.textContent = t; }
+function sendGoogleToken(idToken) {
+  if (!idToken) return googleMsg('구글 로그인 정보를 받지 못했습니다');
+  googleMsg('서버에 연결 중…', true);
+  Net.connect(e => { if (e) return googleMsg(e.message); Net.send({ t: 'google', idToken }); });
+}
+async function mountGoogleButton(signup) {
+  const box = $('netGoogle'); if (!box) return;
+  if (Net.needsServerUrl() && !lsGet(SERVER_KEY)) { box.innerHTML = ''; return; }   // 서버 주소를 먼저 알아야 한다
+  const id = await googleClientId();
+  if (!id || !$('netGoogle') || state !== 'auth') return;
+  if (Net.inApp()) {
+    box.innerHTML = '';
+    const b = btn('G  구글로 ' + (signup ? '가입하기' : '로그인'), appGoogleLogin); b.style.background = '#fff'; b.style.color = '#222';
+    box.appendChild(b);
+    return;
+  }
+  try { await loadScript('https://accounts.google.com/gsi/client'); } catch (e) { return; }
+  if (!window.google || !google.accounts || !$('netGoogle') || state !== 'auth') return;
+  google.accounts.id.initialize({ client_id: id, callback: r => { if (!applyServerField()) return; sendGoogleToken(r && r.credential); }, ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true });
+  box.innerHTML = '';
+  google.accounts.id.renderButton(box, { theme: 'filled_black', size: 'large', shape: 'pill', text: signup ? 'signup_with' : 'signin_with', locale: 'ko' });
+}
+async function appGoogleLogin() {
+  if (!applyServerField()) return;
+  try {
+    const id = await googleClientId();
+    if (!id) return googleMsg('서버에 구글 로그인이 설정되지 않았습니다');
+    const SL = window.Capacitor.registerPlugin('SocialLogin');
+    await SL.initialize({ google: { webClientId: id } });
+    const r = await SL.login({ provider: 'google', options: { scopes: ['email', 'profile'] } });
+    sendGoogleToken(r && r.result && r.result.idToken);
+  } catch (e) { googleMsg('구글 로그인을 취소했거나 실패했습니다'); }
+}
+// 구글로 처음 들어온 사람: 게임 이름 정하기
+function googleNameScreen(err) {
+  menu('auth', 'NETHERION', '네더리온 · 구글로 가입하기',
+    `<div class="netform">
+      <div style="color:#cfd5e6">게임에서 쓸 이름을 정하세요</div>
+      <input class="netin" id="netName" placeholder="이름 (2~10자)" maxlength="10" autocapitalize="none" spellcheck="false">
+      <div class="netmsg" id="netMsg"></div>
+      <small style="color:#9aa6bb">이름: 영어 소문자 · 숫자 · 한글 · 특수기호, 2~10자, 중복 불가</small>
+    </div>`,
+    [btn('이 이름으로 가입', submitGoogleName), (() => { const b = btn('취소', () => authScreen('login')); b.classList.add('back'); return b; })()]);
+  const nameIn = $('netName');
+  $('netMsg').textContent = err || '';
+  nameIn.addEventListener('input', () => { const e = nameErrorClient(nameIn.value); $('netMsg').textContent = nameIn.value && e ? e : ''; });
+  nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitGoogleName(); } });
+  nameIn.focus({ preventScroll: true });
+}
+function submitGoogleName() {
+  const name = $('netName').value.normalize('NFC'), e = nameErrorClient(name);
+  if (e) { $('netMsg').textContent = e; return; }
+  $('netMsg').textContent = '';
+  Net.send({ t: 'googleSignup', name });
+}
+
+// ───────── 챕터 진행: 계정과 동기화 ─────────
+function progressPayload() { const o = { endlessBest: progress.endlessBest || 0 }; for (let i = 1; i <= 7; i++) o['cleared' + i] = progress['cleared' + i] === true; return o; }
+function applyAccountProgress(p, unlockAll) {
+  window.NETHERION_UNLOCK_ALL = !!unlockAll;
+  if (!p) return;
+  let changed = false;
+  for (let i = 1; i <= 7; i++) if (p['cleared' + i] === true && progress['cleared' + i] !== true) { progress['cleared' + i] = true; changed = true; }
+  if ((p.endlessBest || 0) > (progress.endlessBest || 0)) { progress.endlessBest = p.endlessBest; changed = true; }
+  if (changed) origSaveProgress();
+}
+const origSaveProgress = saveProgress;
+saveProgress = function () { origSaveProgress(); if (Net.ready) Net.send({ t: 'progress', progress: progressPayload() }); };
+
 function playOffline() { Net.offline = true; startMenu(); }
 function logout() {
   Net.send({ t: 'logout' });
-  Net.token = null; Net.name = null; Net.ready = false; Net.saveSession();
+  Net.token = null; Net.name = null; Net.ready = false; Net.saveSession(); window.NETHERION_UNLOCK_ALL = false;
   clearTimeout(Net.reconnectT);
   try { Net.ws && Net.ws.close(); } catch (e) {}
   authScreen('login', '로그아웃했습니다');
@@ -233,6 +324,9 @@ function onNet(m) {
   switch (m.t) {
     case 'authOk':
       Net.name = m.name; Net.token = m.token; Net.ready = true; Net.saveSession();
+      applyAccountProgress(m.progress, m.unlockAll);
+      Net.send({ t: 'progress', progress: progressPayload() });
+      if (m.unlockAll) toast('관리자 계정 · 모든 챕터가 열렸습니다');
       if (Net.heroId) Net.send({ t: 'setHero', heroId: Net.heroId });
       if (state === 'auth' || state === 'start') startMenu();
       else if (state === 'online') lobby('다시 연결되었습니다');
@@ -243,6 +337,8 @@ function onNet(m) {
       return;
     case 'kicked': Net.token = null; Net.ready = false; Net.saveSession(); clearTimeout(Net.reconnectT); if (pvp) pvpFinish({ winner: null, reason: 'kicked', stats: [] }); authScreen('login', m.msg); return;
     case 'loggedOut': return;
+    case 'googleName': googleNameScreen(m.err || ''); return;
+    case 'progress': applyAccountProgress(m.progress, m.unlockAll); return;
     case 'party': Net.party = { leader: m.leader, members: m.members || [] }; if (state === 'online') lobby(); return;
     case 'queue':
       Net.queue = m.mode || null; Net.queueSince = Date.now(); // 서버 시계와 어긋나지 않게 받은 시각 기준
