@@ -1,0 +1,15 @@
+{
+  "name": "netherion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Netherion (네더리온) game server: accounts, matchmaking, PvP relay",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
