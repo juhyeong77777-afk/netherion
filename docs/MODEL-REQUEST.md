@@ -46,22 +46,28 @@
 | `abyssDrake.glb` | 심연 새끼용 | `Abyss drake, young dark purple dragon, void crystals on spine, glowing violet eyes` |
 
 ## 4. 3순위 — 4~7챕터 보스 12명
-지금은 1~3챕터 보스 모델을 빌려 쓰고 있어서 생김새가 겹칩니다. 콘셉트 그림이 있으면 꼭 그림으로 만드세요.
+지금은 1~3챕터 보스 모델을 빌려 쓰고 있어서 생김새가 겹칩니다.
+
+**보스는 그림으로 만드세요.** 보내 주신 콘셉트 그림을 보스별로 잘라 `D:\다운로드
+etherion_models\보스그림\` 에 넣어 두었습니다.
+- `파일이름.png`: 받침대 위 전신 모습 하나만 자른 것. 사이트의 "Image to 3D"에 이 파일을 넣습니다.
+- `파일이름_전체.png`: 얼굴 확대와 앞·옆·뒤 모습이 다 있는 원래 칸. 참고용입니다.
+- 그림이 작아서 결과가 흐리면, 아래 영어 문장을 함께 넣거나 "Text to 3D"로 만듭니다.
 
 | 파일 이름 | 이름 | 붙여 넣을 문장 |
 |---|---|---|
 | `frostwarden.glb` | 광명의 마도사 루미엘 | `Lumiel, archmage of radiance, white and gold robes, halo crown, glowing light tome, long silver hair` + [공통] |
 | `frostqueen.glb` | 성검의 기사 레오른 | `Leorn, holy sword knight, ornate white gold plate armor, huge glowing greatsword, flowing white cape` + [공통] |
 | `nibel.glb` | 빛의 신 솔라리스 | `Solaris, god of light, radiant golden armor, sun disc behind head, six light wings, majestic` + [공통] |
-| `sandgiant.glb` | 흑철의 전사 모르간 | `Morgan, black iron warrior, massive dark steel armor, giant hammer, glowing purple visor` + [공통] |
-| `duskstalker.glb` | 그림자 암살자 녹스 | `Nox, shadow assassin, hooded, twin curved daggers, teal glowing eyes, tattered dark cloak` + [공통] |
-| `raon.glb` | 흑마법사 아바돈 | `Abaddon, dark sorcerer, horned skull crown, black and violet robes, floating grimoire, ghostly chains` + [공통] |
+| `sandgiant.glb` | 흑철의 전사 모르간 | `Morgan, black iron warrior, spiked black steel armor, long greatsword, torn crimson cape, long dark hair` + [공통] |
+| `duskstalker.glb` | 그림자 암살자 녹스 | `Nox, female shadow assassin, purple hood and face mask, twin curved violet blades, tattered dark cloak` + [공통] |
+| `raon.glb` | 흑마법사 아바돈 | `Abaddon, hooded dark necromancer, spiked black and violet robes, glowing purple ghost skulls floating around hands` + [공통] |
 | `voidguard.glb` | 명암술사 에퀴녹스 | `Equinox, light and dark sorcerer, body split vertically half radiant white half shadow black, twin orbs` + [공통] |
 | `riftbeast.glb` | 쌍극의 마녀 베스페라 | `Vespera, twin-pole witch, pink and violet dress, half angel wing half demon wing, crescent staff` + [공통] |
 | `nemesis.glb` | 일식의 대마도사 네메시스 | `Nemesis, eclipse archmage, half corrupted design, one side golden holy, other side black corrupted, eclipse halo` + [공통] |
-| `doomknight.glb` | 용암의 지룡 이그니스 | `Ignis, earth lava dragon, huge heavy body, molten rock armor plates, glowing magma cracks` + 용 문장 끝 |
-| `judicator.glb` | 폭풍의 천룡 아스트라 | `Astra, sky storm dragon, long slender body, large feathered wings, crackling lightning, pale blue` + 용 문장 끝 |
-| `erebos.glb` | 심연종말룡 아포크리온 | `Apocrion, colossal abyss dragon-beast, massive stationary body rising from a void pit, many tentacles, giant jaws, purple void crystals, no legs visible` + `, game boss, hand-painted PBR texture` |
+| `doomknight.glb` | 용암의 지룡 이그니스 | `Ignis, wingless lava dragon beast on four legs, black rock spikes on back, glowing magma cracks, long tail` + `, full body, standing on four legs, game creature, hand-painted PBR texture` |
+| `judicator.glb` | 폭풍의 천룡 아스트라 | `Astra, slender silver-white storm dragon standing upright, huge bat-like wings with blue lightning, gold horns` + 용 문장 끝 |
+| `erebos.glb` | 심연종말룡 아포크리온 | `Apocrion, colossal horned abyss dragon-demon seated on a throne-like body, many writhing tentacles, small wings, glowing purple core` + `, game boss, hand-painted PBR texture` |
 
 ## 5. 4순위 — 4~5챕터 특수 잡몹
 지금은 저폴리 기본 모양 4개(500~900면)를 색만 바꿔 같이 쓰고 있습니다. 하나씩 바꿀수록 좋아집니다.
