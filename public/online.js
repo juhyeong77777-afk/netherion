@@ -157,6 +157,7 @@ function onlineMenuButtons() {
 // ───────── 로비 ─────────
 function heroName(id) { const c = typeof CHAR_BY !== 'undefined' && CHAR_BY[id]; return c ? c.name : '미선택'; }
 function lobby(msg) {
+  if (pvp) return;   // 대전 중에는 로비 화면을 띄우지 않는다 (게임 루프가 멈춤)
   if (!Net.ready) return authScreen('login', '먼저 로그인하세요');
   const p = Net.party, inParty = p.members.length > 1, leader = !inParty || p.leader === Net.name;
   const members = inParty ? p.members.map(m => `<b>${esc(m.name)}</b>${m.name === p.leader ? ' (파티장)' : ''} · ${esc(heroName(m.heroId))}`).join('<br>') : '혼자 (친구를 초대하면 같은 팀이 됩니다)';
@@ -429,6 +430,13 @@ function pvpLocalDeath(by) {
 function pvpTick(dt) {
   const now = performance.now(), rt = now - INTERP_MS;
   const left = (pvp.startAt - now) / 1000;
+  // 제르칸(M01)은 게임 본체에서 영웅 공용 타이머(kitTick)를 거치지 않아 rootT 가 줄지 않는다 → 여기서 직접 줄인다.
+  // 그대로 두면 시작 카운트다운 잠금이 안 풀려 Q 가 영영 막힌다. 제르칸은 rootT 로 이동이 막히지 않으므로 카운트다운·사망 중엔 직접 세운다.
+  if (isZer()) {
+    if (pvp.dead || left > 0) { moveTo = null; if (pvp.holdX == null) { pvp.holdX = hero.x; pvp.holdY = hero.y; } hero.x = pvp.holdX; hero.y = pvp.holdY; }
+    else pvp.holdX = null;
+    if (!pvp.dead) hero.rootT = Math.max(0, hero.rootT - dt);
+  }
   const c = Math.ceil(left);
   if (c !== pvp.lastCount) { pvp.lastCount = c; if (c > 0) toast(String(c)); else if (c === 0) toast('전투 시작!'); }
   for (const p of pvp.proxies.values()) {
