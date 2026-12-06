@@ -8,8 +8,15 @@
     "start": "node server.js",
     "test": "node --test test/"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/core": "^9.1.0",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.0"
   }
 }
