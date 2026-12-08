@@ -124,6 +124,30 @@ function createServer(opts = {}) {
   const adminEmails = new Set((opts.adminEmails || envList(process.env.ADMIN_EMAILS)).map(e => e.toLowerCase()));
   const verifyGoogle = opts.verifyGoogle || createVerifier({ audiences: googleIds });
   const isAdmin = name => { const u = store.users[name]; return !!(u && u.google && u.gmail && adminEmails.has(u.gmail)); };
+  // 구글 로그인 일회용 확인값(nonce): 서버가 서명해 발급 → 구글 토큰에 실려 돌아옴 → 서명·유효시간 확인 후 '사용됨'으로 기록.
+  // 발급할 때는 아무것도 저장하지 않으므로 발급 요청을 쏟아부어도 메모리가 늘지 않는다.
+  // '사용됨' 기록은 진짜 구글 토큰이 있어야 생기고, 유효시간이 지나면 지운다. 빼돌린 토큰을 다시 쓰는 것을 막는다.
+  const NONCE_TTL = 15 * 60 * 1000;
+  const nonceKey = opts.nonceSecret || crypto.randomBytes(32);
+  const usedNonces = new Map();      // nonce -> 지워도 되는 시각
+  const nonceMac = body => crypto.createHmac('sha256', nonceKey).update(body).digest('base64url').slice(0, 32);
+  function issueNonce() {
+    const body = Date.now().toString(36) + '.' + crypto.randomBytes(12).toString('base64url');
+    return body + '.' + nonceMac(body);
+  }
+  function takeNonce(n) {
+    if (typeof n !== 'string' || n.length > 100) return false;
+    const i = n.lastIndexOf('.'); if (i < 0) return false;
+    const body = n.slice(0, i), mac = Buffer.from(n.slice(i + 1)), want = Buffer.from(nonceMac(body));
+    if (mac.length !== want.length || !crypto.timingSafeEqual(mac, want)) return false;
+    const ts = parseInt(body.split('.')[0], 36), now = Date.now();
+    if (!(ts <= now + 60 * 1000 && now - ts <= NONCE_TTL)) return false;
+    if (usedNonces.has(n)) return false;
+    usedNonces.set(n, ts + NONCE_TTL + 60 * 1000);
+    return true;
+  }
+  const nonceSweep = setInterval(() => { const now = Date.now(); for (const [k, t] of usedNonces) if (t < now) usedNonces.delete(k); }, 60 * 1000);
+  if (nonceSweep.unref) nonceSweep.unref();
   let seq = 0;
   const nid = p => p + (++seq).toString(36) + crypto.randomBytes(3).toString('hex');
 
@@ -133,6 +157,7 @@ function createServer(opts = {}) {
     try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (e) { res.writeHead(400); return res.end(); }
     if (p === '/') p = '/index.html';
     if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+    if (p === '/google-nonce') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ nonce: issueNonce() })); }
     if (p === '/config.json') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-cache' }); return res.end(JSON.stringify({ googleClientId: googleIds[0] || '' })); }
     const file = path.normalize(path.join(PUBLIC, p));
     if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
@@ -293,6 +318,7 @@ function createServer(opts = {}) {
         c.authBusy = true;
         return verifyGoogle(msg.idToken).then(g => {
           if (g.err) { ipF.push(now); return send(c, { t: 'authErr', msg: g.err }); }
+          if (!takeNonce(g.nonce)) { ipF.push(now); return send(c, { t: 'authErr', msg: '구글 로그인이 만료되었거나 이미 사용되었습니다. 다시 시도하세요' }); }
           const r = store.googleLogin(g);
           if (r.need) { c.pendingGoogle = { sub: g.sub, email: g.email, until: Date.now() + 10 * 60 * 1000 }; return send(c, { t: 'googleName', suggest: '' }); }
           authed(c, r);
@@ -449,7 +475,7 @@ function createServer(opts = {}) {
   }, 30000);
   wss.on('connection', ws => { ws._nAlive = true; ws.on('pong', () => { ws._nAlive = true; }); });
 
-  function close() { if (store.saveT) store.save(); clearInterval(tick); clearInterval(heartbeat); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); }
+  function close() { if (store.saveT) store.save(); clearInterval(tick); clearInterval(heartbeat); clearInterval(nonceSweep); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); }
   return { server, wss, close, store, _state: { online, parties, queues, matches } };
 }
 

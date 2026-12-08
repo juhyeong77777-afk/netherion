@@ -1,4 +1,44 @@
-.claude/
-dist/
+# ── 빌드·의존성 ──
 node_modules/
+dist/
+.claude/
+
+# ── 서버 데이터 (가입자 이름·비밀번호 해시·구글 이메일·로그인 토큰) ──
 server-data/
+
+# ── API 키·비밀 값 ──
+# 키는 코드에 넣지 말고 환경 변수나 아래 파일에 두고, 이 파일들은 절대 올리지 않는다
+.env
+.env.*
+!.env.example
+*.secret
+*.secrets
+secrets/
+secret*.json
+credentials*.json
+client_secret*.json
+service-account*.json
+*-key.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ── 안드로이드 서명 키·로컬 설정 ──
+*.jks
+*.keystore
+keystore.properties
+local.properties
+google-services.json
+android/app/release/
+
+# ── 실행용 bat (구글 클라이언트 ID·관리자 이메일이 들어 있음) ──
+*.bat
+!android/gradlew.bat
+
+# ── 기타 ──
+*.log
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

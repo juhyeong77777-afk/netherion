@@ -6,7 +6,12 @@
 const NAME_RE = /^[a-z0-9가-힣ㄱ-ㅎㅏ-ㅣ!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]{2,10}$/u; // lib/names.js 와 동일
 const PVP_DMG = 0.55;          // 영웅 스킬은 몹 기준이라 플레이어 상대로는 줄인다
 // 영웅별 대전 피해 배율: 20명 전 조합(190경기) 시뮬레이션으로 승률 40~60% 를 목표로 맞춘 값 (docs/BALANCE.md, tools/balance-model.js)
-const PVP_TUNE = { M01: 1.8, M02: 1.55, M03: 1.1, F01: 0.85, F02: 0.4, F03: 1.15, A01: 0.9, A02: 1.45, A03: 0.75, T01: 1.8, T02: 0.75, T03: 0.95, R01: 0.8, R02: 1, R03: 1.55, N01: 1.05, N02: 1.55, N03: 1.8, N04: 1.8, N05: 0.9 };
+// 1대1(랜덤·친구 대결): 1대1 시뮬레이션 값. 제나는 헤드샷 확률 30%→50% 상향분만큼 낮춤
+const PVP_TUNE_1V1 = { M01: 1.8, M02: 1.55, M03: 1.1, F01: 0.85, F02: 0.4, F03: 1.15, A01: 0.9, A02: 1.45, A03: 0.75, T01: 1.8, T02: 0.75, T03: 0.95, R01: 0.8, R02: 0.9, R03: 1.55, N01: 1.05, N02: 1.55, N03: 1.8, N04: 1.8, N05: 0.9 };
+// 3대3: 여러 명이 한데 붙으니 광역·군중제어·회복 영웅은 낮추고, 한 명만 노리는 암살자·단일 딜러는 올림 (1대1 값 × 팀전 보정, 0.4~1.8)
+const PVP_TEAM_K = { M01: 1.05, M02: 0.9, M03: 0.85, F01: 1.0, F02: 0.95, F03: 0.85, A01: 1.15, A02: 1.1, A03: 1.15, T01: 0.85, T02: 0.95, T03: 1.0, R01: 0.9, R02: 1.05, R03: 1.0, N01: 0.85, N02: 1.0, N03: 0.95, N04: 0.9, N05: 0.8 };
+const PVP_TUNE_3V3 = Object.fromEntries(Object.entries(PVP_TUNE_1V1).map(([id, v]) => [id, Math.min(1.8, Math.max(0.4, Math.round(v * (PVP_TEAM_K[id] || 1) * 20) / 20))]));
+const pvpTune = id => ((pvp && pvp.mode === '3v3') ? PVP_TUNE_3V3 : PVP_TUNE_1V1)[id] || 1;
 const SEND_HZ = 20, INTERP_MS = 100;
 const CFG = window.NETHERION_CONFIG || {};   // public/config.js: 기본 서버 주소·구글 클라이언트 ID
 const SESSION_KEY = 'netherion.session', SERVER_KEY = 'netherion.server', PVP_HERO_KEY = 'netherion.pvpHero';
@@ -80,7 +85,7 @@ const Net = {
       const f = this.pending; this.pending = null;
       if (f) f(new Error('서버에 연결할 수 없습니다'));
       const wasReady = this.ready; this.ready = false; this.ws = null;
-      if (pvp) pvpFinish({ winner: null, reason: 'disconnect', stats: [] });
+      if (pvp && !pvp.ai) pvpFinish({ winner: null, reason: 'disconnect', stats: [] });   // AI 대결은 서버와 무관
       this.queue = null; queueOverlay();
       if (wasReady && this.token) { toast('서버 연결이 끊겼습니다 · 다시 연결 중'); this.scheduleReconnect(); }
     };
@@ -90,7 +95,7 @@ const Net = {
     clearTimeout(this.reconnectT);
     this.reconnectT = setTimeout(() => this.connect(err => { if (err) return this.scheduleReconnect(); this.send({ t: 'resume', token: this.token }); }), 2500);
   },
-  send(m) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); },
+  send(m) { if (typeof pvp !== 'undefined' && pvp && pvp.ai && AI_MSG.has(m.t)) return aiNet(m); if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); },
   saveSession() { lsSet(SESSION_KEY, this.token ? JSON.stringify({ name: this.name, token: this.token }) : null); },
 };
 
@@ -136,6 +141,7 @@ function submitAuth(mode) {
 }
 function applyServerField() {
   if (!Net.needsServerUrl()) return true;
+  if (!$('netServer')) return !!lsGet(SERVER_KEY);
   const u = $('netServer').value.trim();
   if (!/^https?:\/\/[^\s/]+/i.test(u)) { $('netMsg').classList.remove('netok'); $('netMsg').textContent = '서버 주소를 http:// 또는 https:// 로 입력하세요'; return false; }
   if (u.replace(/\/+$/, '') !== (lsGet(SERVER_KEY) || '') && Net.ws) { try { Net.ws.close(); } catch (e) {} }
@@ -145,7 +151,7 @@ function applyServerField() {
 
 // ───────── 구글 로그인 ─────────
 // 웹: 구글 공식 버튼(GIS). 안드로이드 앱: 네이티브 플러그인(@capgo/capacitor-social-login).
-let googleIdCache = null;
+let googleIdCache = null, googleInited = '';
 async function googleClientId() {
   if (CFG.googleClientId) return CFG.googleClientId;
   if (googleIdCache) return googleIdCache;
@@ -153,8 +159,21 @@ async function googleClientId() {
   try { const r = await fetch(b + '/config.json', { cache: 'no-store' }); googleIdCache = (await r.json()).googleClientId || ''; } catch (e) { return ''; }
   return googleIdCache;
 }
+const scriptLoads = {};
 function loadScript(src) {
-  return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  if (scriptLoads[src]) return scriptLoads[src];
+  return scriptLoads[src] = new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = e => { delete scriptLoads[src]; s.remove(); rej(e); }; document.head.appendChild(s); });
+}
+// 서버가 발급하는 일회용 확인값. 구글 토큰에 실려 서버로 돌아가고, 서버는 한 번 쓰면 버린다.
+// 옛 서버라 발급 주소가 없으면 빈 값으로 진행한다(옛 서버는 검사하지 않음).
+async function googleNonce() {
+  const b = Net.baseUrl(); if (!b) return '';
+  let r;
+  try { r = await fetch(b + '/google-nonce', { cache: 'no-store' }); } catch (e) { throw new Error('서버에 연결할 수 없습니다'); }
+  if (r.status === 404) return '';
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok || !j || !j.nonce) throw new Error('잠시 뒤에 다시 시도하세요');
+  return j.nonce;
 }
 function googleMsg(t, ok) { const el = $('netMsg'); if (!el) return; el.classList.toggle('netok', !!ok); el.textContent = t; }
 function sendGoogleToken(idToken) {
@@ -162,11 +181,41 @@ function sendGoogleToken(idToken) {
   googleMsg('서버에 연결 중…', true);
   Net.connect(e => { if (e) return googleMsg(e.message); Net.send({ t: 'google', idToken }); });
 }
+// 구글 페이지로 넘어갔다가 돌아오는 방식 (팝업·내장 계정 창이 막혀도 된다)
+// 구글 클라우드 콘솔의 '승인된 리디렉션 URI'에 이 게임 주소(예: http://localhost:8080/)가 등록돼 있어야 한다
+const GOOGLE_RD_KEY = 'netherion_google_rd';
+function googleRedirectUri() { return location.origin + location.pathname.replace(/[^/]*$/, ''); }   // 예: http://localhost:8080/
+async function googleRedirectLogin() {
+  if (!applyServerField()) return;
+  const id = await googleClientId();
+  if (!id) return googleMsg('서버에 구글 로그인이 설정되지 않았습니다');
+  const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  let nonce;
+  try { nonce = await googleNonce() || rnd(); } catch (e) { return googleMsg('구글 로그인 준비 실패: ' + (e.message || '잠시 뒤에 다시 시도하세요')); }
+  const st = rnd();
+  try { sessionStorage.setItem(GOOGLE_RD_KEY, JSON.stringify({ st, t: Date.now() })); } catch (e) { return googleMsg('이 브라우저 설정에서는 구글 페이지 로그인을 쓸 수 없습니다 (저장소 차단)'); }
+  const q = new URLSearchParams({ client_id: id, response_type: 'id_token', scope: 'openid email profile', redirect_uri: googleRedirectUri(), state: st, nonce, prompt: 'select_account' });
+  googleMsg('구글 로그인 페이지로 이동 중…', true);
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + q.toString();
+}
+// 구글에서 돌아왔으면 주소 뒤(#)의 로그인 정보를 꺼내고 주소에서 지운다
+function googleRedirectResult() {
+  if (!/[#&](id_token|error)=/.test(location.hash)) return null;
+  const h = new URLSearchParams(location.hash.slice(1));
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+  let saved = null; try { saved = JSON.parse(sessionStorage.getItem(GOOGLE_RD_KEY) || 'null'); sessionStorage.removeItem(GOOGLE_RD_KEY); } catch (e) {}
+  if (h.get('error')) return { err: h.get('error') === 'access_denied' ? '구글 로그인을 취소했습니다' : '구글 로그인 실패: ' + h.get('error') };
+  if (!saved || saved.st !== h.get('state') || Date.now() - saved.t > 10 * 60 * 1000) return { err: '구글 로그인을 다시 시도하세요' };
+  return { token: h.get('id_token') };
+}
+let googleMountGen = 0;
 async function mountGoogleButton(signup) {
+  const gen = ++googleMountGen;
   const box = $('netGoogle'); if (!box) return;
+  const stale = () => gen !== googleMountGen || !box.isConnected || state !== 'auth';
   if (Net.needsServerUrl() && !lsGet(SERVER_KEY)) { box.innerHTML = ''; return; }   // 서버 주소를 먼저 알아야 한다
   const id = await googleClientId();
-  if (!id || !$('netGoogle') || state !== 'auth') return;
+  if (!id || stale()) return;
   if (Net.inApp()) {
     box.innerHTML = '';
     const b = btn('G  구글로 ' + (signup ? '가입하기' : '로그인'), appGoogleLogin); b.style.background = '#fff'; b.style.color = '#222';
@@ -174,10 +223,32 @@ async function mountGoogleButton(signup) {
     return;
   }
   try { await loadScript('https://accounts.google.com/gsi/client'); } catch (e) { return; }
-  if (!window.google || !google.accounts || !$('netGoogle') || state !== 'auth') return;
-  google.accounts.id.initialize({ client_id: id, callback: r => { if (!applyServerField()) return; sendGoogleToken(r && r.credential); }, ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true });
+  if (!window.google || !google.accounts || stale()) return;
+  // 일회용 확인값은 한 번 쓰면 끝이라 버튼을 그릴 때마다 새로 받아 다시 초기화한다
+  let nonce = '';
+  try { nonce = await googleNonce(); } catch (e) {
+    if (stale()) return;
+    googleMsg('구글 로그인 준비 실패: ' + e.message);
+    box.innerHTML = ''; box.appendChild(btn('구글 로그인 다시 준비', () => mountGoogleButton(signup)));
+    return;
+  }
+  if (stale()) return;
+  // 팝업이 막히는 브라우저가 많아서, 크롬·엣지의 내장 구글 계정 선택 창(FedCM)을 먼저 쓰고 안 되면 팝업으로 넘어간다
+  google.accounts.id.initialize({ client_id: id, nonce: nonce || undefined, callback: r => {
+      if (!applyServerField()) return;
+      sendGoogleToken(r && r.credential);
+      if ($('netGoogle') && state === 'auth') mountGoogleButton(signup);   // 실패해서 다시 누를 때를 위해 새 확인값으로 다시 준비
+    }, ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true,
+    use_fedcm_for_button: true, use_fedcm_for_prompt: true, itp_support: true });
+  googleInited = id;
   box.innerHTML = '';
-  google.accounts.id.renderButton(box, { theme: 'filled_black', size: 'large', shape: 'pill', text: signup ? 'signup_with' : 'signin_with', locale: 'ko' });
+  google.accounts.id.renderButton(box, { theme: 'filled_black', size: 'large', shape: 'pill', text: signup ? 'signup_with' : 'signin_with', locale: 'ko', click_listener: () => googleMsg('구글 계정 선택 창을 여는 중… 안 뜨면 아래 「구글 페이지에서 로그인」을 누르세요', true) });
+  // 구글 버튼은 나중에 상자 안을 다시 그리므로, 대체 버튼은 상자 바로 아래에 따로 둔다
+  const old = $('netGoogleAlt'); if (old) old.remove();
+  if (!/^https?:$/.test(location.protocol)) return;   // file:// 등에서는 구글이 돌아올 주소가 없다
+  const alt = btn('G  구글 페이지에서 로그인 (창이 안 뜰 때)', googleRedirectLogin); alt.id = 'netGoogleAlt';
+  Object.assign(alt.style, { background: '#fff', color: '#222', fontSize: '.82em', margin: '.3em auto', display: 'block' });
+  box.parentNode.insertBefore(alt, box.nextSibling);
 }
 async function appGoogleLogin() {
   if (!applyServerField()) return;
@@ -191,7 +262,8 @@ async function appGoogleLogin() {
     // 로그인에는 idToken만 필요하다. scopes를 넘기면 기본 MainActivity에서 플러그인이 무조건 거부하므로 넘기지 않는다
     // (email·profile·openid는 기본으로 포함됨). 추가 권한 확인 단계도 건너뛴다.
     await SL('initialize', { google: { webClientId: id, skipAuthOnlyAuthorizationAfterSignIn: true } });
-    const r = await SL('login', { provider: 'google', options: {} });
+    const nonce = await googleNonce();
+    const r = await SL('login', { provider: 'google', options: nonce ? { nonce } : {} });
     sendGoogleToken(r && r.result && r.result.idToken);
   } catch (e) {
     const m = String((e && e.message) || e || '');
@@ -253,9 +325,9 @@ function onlineMenuButtons() {
   if (Net.ready && Net.name) {
     queueMicrotask(() => { if (state === 'start') $('sub').textContent = '네더리온 · ' + Net.name + ' 님'; });
     const lo = btn('로그아웃', logout); lo.classList.add('back');
-    return [btn('⚔ 온라인 대전 (1대1 · 3대3)', lobby), lo];
+    return [btn('⚔ 온라인 대전 (1대1 · 3대3)', lobby), btn('🤖 AI와 1대1 대결', aiSetup), lo];
   }
-  return [btn('로그인 / 가입 (온라인 대전)', () => authScreen('login'))];
+  return [btn('🤖 AI와 1대1 대결', aiSetup), btn('로그인 / 가입 (온라인 대전)', () => authScreen('login'))];
 }
 
 // ───────── 로비 ─────────
@@ -362,7 +434,9 @@ function onNet(m) {
       popup(`<b>${esc(m.from)}</b> 님이 파티에 초대했습니다`, [['수락', () => { Net.send({ t: 'inviteReply', from: m.from, accept: true }); if (!pvp && state !== 'online') lobby(); }], ['거절', () => Net.send({ t: 'inviteReply', from: m.from, accept: false })]], 30000);
       return;
     case 'info': case 'error': info(m.msg); return;
-    case 'matchStart': Net.queue = null; queueOverlay(); $('netPop').hidden = true; pvpStart(m); return;
+    case 'matchStart': Net.queue = null; queueOverlay(); $('netPop').hidden = true;
+      if (pvp && pvp.ai) { pvp.ai.ended = true; pvpFinish({ winner: null, reason: '', stats: [] }); }   // 온라인 대전이 잡히면 AI 대결은 접는다
+      pvpStart(m); return;
     case 'state': if (pvp) pvpOnState(m); return;
     case 'fx': if (pvp) pvpOnFx(m); return;
     case 'hit': if (pvp) pvpOnHit(m); return;
@@ -451,12 +525,14 @@ function pvpSend() {
 // index.html damage() 에서 호출: 상대 플레이어에게 피해
 function pvpDamage(m, dmg, color, fromX, fromY, opt) {
   if (!pvp || pvp.dead || performance.now() < pvp.startAt || m.dead) return null;
-  let d = dmg * (HERO_TUNE[hero.id] || 1) * PVP_DMG * (PVP_TUNE[hero.id] || 1), crit = false;
+  let d = dmg * (HERO_TUNE[hero.id] || 1) * PVP_DMG * pvpTune(hero.id), crit = false;
   if (Math.random() < .1) { d *= 1.5; crit = true; }
   d = Math.round(d * 10) / 10;
   if (!(d > 0)) return null;
+  if (pvp.ai) pvp.ai.absorbed = 0;
   Net.send({ t: 'hit', to: m.pvp.name, dmg: d, fx: fromX, fy: fromY });
-  pvp.dealt += d;
+  if (!pvp) return null;
+  pvp.dealt += Math.max(0, d - (pvp.ai ? pvp.ai.absorbed || 0 : 0));
   m.flash = .15;
   const heavy = d >= 14;
   if (parts.length < 260) spark(m.x, m.y, m.h * .55, color, heavy ? 6 : 3, heavy ? 200 : 150);
@@ -537,6 +613,7 @@ function pvpLocalDeath(by) {
 
 // ───────── PvP: 매 프레임 (index.html update 에서 호출) ─────────
 function pvpTick(dt) {
+  if (pvp.ai) { aiTick(dt); if (!pvp || pvp.ai.ended) return; }
   const now = performance.now(), rt = now - INTERP_MS;
   const left = (pvp.startAt - now) / 1000;
   // 제르칸(M01)은 게임 본체에서 영웅 공용 타이머(kitTick)를 거치지 않아 rootT 가 줄지 않는다 → 여기서 직접 줄인다.
@@ -572,6 +649,7 @@ function pvpTick(dt) {
 // ───────── PvP: 그리기 ─────────
 RENDER.pvp = (u, p, o = {}) => RENDER.hero(u, p, { alpha: o.alpha ?? 1 });
 function pvpDrawTags() {
+  if (pvp.ai) aiDraw();
   for (const p of pvp.proxies.values()) {
     for (const s of p.shots || []) { const q = toScreen(s.x, s.y, 30); glow(q.x, q.y, 9 * q.s, s.c || '#ffe08a', .85); }
     if (p.dead || (p.invis && p.team !== pvp.team)) continue;
@@ -611,7 +689,7 @@ function pvpEscape() {
 }
 function pvpFinish(m) {
   if (!pvp) return;
-  const my = pvp.team, mode = pvp.mode;
+  const my = pvp.team, mode = pvp.mode, ai = !!pvp.ai;
   clearInterval(pvp.sendTimer);
   $('pvpEsc').hidden = true;
   pvp = null; pvpAllies = []; mobs = []; shots = [];
@@ -622,13 +700,377 @@ function pvpFinish(m) {
   const rows = (m.stats || []).slice().sort((a, b) => a.team - b.team || b.dealt - a.dealt).map(s =>
     `<tr><td>${s.team === my ? '🔵' : '🔴'} ${esc(s.name)}</td><td>${esc(heroName(s.heroId))}</td><td style="text-align:right">${s.dealt}</td><td>${s.dead ? '쓰러짐' : '생존'}</td></tr>`).join('');
   const table = rows ? `<div class="result"><table class="dmg"><tr><th>플레이어</th><th>영웅</th><th>준 피해</th><th></th></tr>${rows}</table></div>` : '';
+  if (ai) return menu('pvpEnd', title, 'AI 1대1 · ' + (title === '승리' ? 'VICTORY' : title === '패배' ? 'DEFEAT' : 'MATCH OVER'), esc(reason) + table,
+    [btn('다시 대결', aiStart), btn('영웅·난이도 바꾸기', aiSetup), btn('타이틀로', startMenu)]);
   menu('pvpEnd', title, (mode === '3v3' ? '3대3' : '1대1') + ' · ' + (title === '승리' ? 'VICTORY' : title === '패배' ? 'DEFEAT' : 'MATCH OVER'), esc(reason) + table,
     [btn('로비로', () => Net.ready ? lobby() : authScreen('login')), btn('타이틀로', startMenu)]);
 }
 
+// ───────── AI 1대1 (서버 없이 컴퓨터와 대결) ─────────
+// 온라인 1대1 과 같은 화면·규칙을 쓰고, 서버로 가던 메시지(hit·cc·dead)를 aiNet 이 받아 직접 처리한다.
+const AI_LV = {
+  easy: { label: '쉬움', dmg: .45, aim: .25, dodge: .15, think: .55 },
+  normal: { label: '보통', dmg: .7, aim: .6, dodge: .4, think: .35 },
+  hard: { label: '어려움', dmg: .95, aim: .9, dodge: .75, think: .18 },
+};
+const AI_ROLE = {   // 역할별 사거리·피해 배율·색
+  '마법사': { range: 300, ranged: true, mul: 1.1, col: '#b98cff' },
+  '원거리 딜러': { range: 320, ranged: true, mul: 1.05, col: '#ffd36b' },
+  '암살자': { range: 55, ranged: false, mul: 1.15, col: '#ff6ad5' },
+  '전사': { range: 60, ranged: false, mul: 1.0, col: '#ff8a4a' },
+  '탱커': { range: 62, ranged: false, mul: .8, col: '#7fd0ff' },
+};
+const AI_KEY = 'netherion_ai_cfg';
+const AI_MSG = new Set(['hit', 'cc', 'dead', 'state', 'fx', 'leaveMatch']);   // AI 대결 중 서버 대신 aiNet 이 받는 메시지
+// 영웅별 AI 스킬 (Q 기본 공격 · W · E · R). 값은 행동 하나 또는 행동 배열. 피해는 난이도·역할 배율을 곱해 들어간다
+// a: bolt(투사체) beam(경고 후 광선) cone(부채꼴) circle(경고 후 원형, self=자기 주변) dash(돌진) leap(도약) pull(끌기)
+//    shield(보호막) heal(회복) haste(가속) blink(회피 순간이동) invis(은신) phase(무적)   rep·gap: 반복
+const AI_KIT = {
+  M01: { Q: { a: 'beam', len: 430, w: 12, dmg: 6, warn: .2 }, W: { a: 'shield', v: 18, t: 3 }, E: { a: 'blink', d: 190 }, R: { a: 'beam', len: 1400, w: 26, dmg: 26, warn: .95 } },
+  M02: { Q: { a: 'bolt', sp: 850, r: 13, dmg: 7 }, W: { a: 'haste', t: 3, mul: 1.45 }, E: { a: 'heal', v: 18 }, R: { a: 'circle', r: 95, dmg: 22, warn: .8, stun: .5, bolt: true } },
+  M03: { Q: { a: 'bolt', n: 2, spread: .18, dmg: 4 }, W: { a: 'circle', r: 85, dmg: 6, warn: .5, slow: 1.5, c: '#9fe4ff' }, E: { a: 'circle', r: 75, dmg: 10, warn: .55, c: '#ff8a4a' }, R: [{ a: 'circle', r: 110, dmg: 14, warn: .9, slow: 1.5, c: '#9fe4ff' }, { a: 'circle', r: 110, dmg: 14, warn: 1.3, stun: .5, c: '#ff7a3a' }] },
+  F01: { Q: { a: 'cone', r: 105, dmg: 5, rep: 2, gap: .22 }, W: { a: 'shield', v: 20, t: 3 }, E: { a: 'dash', d: 230, w: 30, dmg: 10, stun: .3 }, R: { a: 'circle', self: true, r: 150, dmg: 22, warn: .7 } },
+  F02: { Q: { a: 'cone', r: 90, dmg: 6 }, W: { a: 'shield', v: 18, t: 3 }, E: { a: 'pull', len: 360, dmg: 6 }, R: { a: 'leap', d: 300, r: 100, dmg: 20, stun: .6 } },
+  F03: { Q: { a: 'cone', r: 110, dmg: 9, stun: .25 }, W: { a: 'haste', t: 3, mul: 1.3 }, E: { a: 'shield', v: 24, t: 3 }, R: { a: 'heal', v: 35 } },
+  A01: { Q: { a: 'beam', len: 170, w: 18, dmg: 8, warn: .18 }, W: { a: 'circle', self: true, r: 120, dmg: 10, warn: .3 }, E: { a: 'blink', d: 200 }, R: { a: 'beam', len: 700, w: 22, dmg: 22, warn: .7 } },
+  A02: { Q: { a: 'bolt', n: 3, spread: .2, dmg: 3.5 }, W: { a: 'leap', d: 260, r: 70, dmg: 8 }, E: { a: 'invis', t: 2 }, R: { a: 'bolt', r: 28, sp: 520, dmg: 24, len: 800 } },
+  A03: { Q: { a: 'bolt', n: 3, spread: .25, dmg: 3.5 }, W: { a: 'invis', t: 2.5 }, E: { a: 'pull', len: 380, dmg: 5 }, R: { a: 'circle', self: true, r: 160, dmg: 7, warn: .25, rep: 4, gap: .3 } },
+  T01: { Q: { a: 'bolt', r: 22, sp: 520, dmg: 9 }, W: { a: 'shield', v: 30, t: 3 }, E: { a: 'leap', d: 200, r: 90, dmg: 10, stun: .5 }, R: { a: 'dash', d: 360, w: 40, dmg: 20, stun: .6 } },
+  T02: { Q: { a: 'cone', r: 95, dmg: 7 }, W: { a: 'cone', r: 115, dmg: 9, knock: 300 }, E: { a: 'haste', t: 2.5, mul: 1.6 }, R: { a: 'circle', self: true, r: 140, dmg: 18, warn: .6, slow: 1.5 } },
+  T03: { Q: { a: 'cone', r: 100, dmg: 7, heal: 3 }, W: { a: 'circle', self: true, r: 130, dmg: 12, warn: .4 }, E: { a: 'pull', len: 340, dmg: 6 }, R: { a: 'circle', self: true, r: 170, dmg: 6, warn: .5, rep: 4, gap: .45, heal: 3 } },
+  R01: { Q: { a: 'bolt', sp: 820, dmg: 5 }, W: { a: 'haste', t: 2.5, mul: 1.3 }, E: { a: 'blink', d: 200 }, R: { a: 'bolt', sp: 900, dmg: 5, rep: 5, gap: .14 } },
+  R02: { Q: { a: 'bolt', sp: 1000, r: 9, dmg: 7 }, W: { a: 'circle', r: 80, dmg: 11, warn: .7 }, E: { a: 'haste', t: 2, mul: 1.5 }, R: { a: 'beam', len: 1400, w: 18, dmg: 26, warn: 1 } },
+  R03: { Q: { a: 'bolt', dmg: 5 }, W: { a: 'blink', d: 220 }, E: { a: 'shield', v: 15, t: 3 }, R: { a: 'bolt', n: 5, spread: .35, dmg: 6 } },
+  N01: { Q: { a: 'beam', len: 450, w: 12, dmg: 6, warn: .2 }, W: { a: 'haste', t: 3, mul: 1.5 }, E: { a: 'heal', v: 22 }, R: { a: 'circle', r: 160, dmg: 12, warn: .9, stun: 1 } },
+  N02: { Q: { a: 'bolt', r: 16, sp: 700, dmg: 6 }, W: { a: 'circle', self: true, r: 110, dmg: 9, warn: .25, knock: 260 }, E: { a: 'leap', d: 240, r: 60, dmg: 6 }, R: { a: 'dash', d: 300, w: 34, dmg: 9, rep: 3, gap: .35, stun: .3 } },
+  N03: { Q: { a: 'cone', r: 120, dmg: 8 }, W: { a: 'circle', self: true, r: 125, dmg: 10, warn: .3 }, E: { a: 'phase', t: 1.5 }, R: { a: 'circle', r: 120, dmg: 24, warn: 1, stun: .5 } },
+  N04: { Q: { a: 'bolt', sp: 900, dmg: 5 }, W: { a: 'bolt', sp: 900, dmg: 3.5, rep: 5, gap: .1 }, E: { a: 'dash', d: 220, w: 30, dmg: 10 }, R: { a: 'bolt', n: 7, spread: .14, dmg: 4, rep: 3, gap: .3 } },
+  N05: { Q: { a: 'cone', r: 110, dmg: 9 }, W: { a: 'shield', v: 28, t: 3 }, E: { a: 'dash', d: 280, w: 34, dmg: 12, stun: .5 }, R: [{ a: 'heal', v: 25 }, { a: 'circle', self: true, r: 150, dmg: 14, warn: .6 }] },
+};
+const aiCfg = (() => { let c = null; try { c = JSON.parse(lsGet(AI_KEY) || 'null'); } catch (e) {} return Object.assign({ hero: Net.heroId || 'M01', foe: '', lv: 'normal' }, c || {}); })();
+const aiSave = () => { try { localStorage.setItem(AI_KEY, JSON.stringify(aiCfg)); } catch (e) {} };
+
+function aiSetup() {
+  if (pvp) return;
+  if (!CHAR_BY[aiCfg.hero]) aiCfg.hero = 'M01';
+  const nodes = [
+    btn('내 영웅: ' + heroName(aiCfg.hero), () => aiPick('내 영웅 선택', false, id => { aiCfg.hero = id; aiSave(); aiSetup(); })),
+    btn('상대 영웅: ' + (aiCfg.foe && CHAR_BY[aiCfg.foe] ? heroName(aiCfg.foe) : '랜덤'), () => aiPick('상대 영웅 선택', true, id => { aiCfg.foe = id; aiSave(); aiSetup(); })),
+  ];
+  for (const k of Object.keys(AI_LV)) { const b = btn((aiCfg.lv === k ? '● ' : '○ ') + '난이도 ' + AI_LV[k].label, () => { aiCfg.lv = k; aiSave(); aiSetup(); }); nodes.push(b); }
+  nodes.push(btn('⚔ 대결 시작', aiStart));
+  const back = btn('뒤로', startMenu); back.classList.add('back'); nodes.push(back);
+  menu('aiSetup', 'AI와 1대1', 'VS COMPUTER', '<div class="netbox">혼자서 컴퓨터와 1대1 대결을 합니다. 서버·로그인 없이 됩니다.<br><small style="color:#9aa6bb">밸런스는 온라인 1대1 과 같습니다 · 3분 안에 못 끝내면 남은 체력 비율로 승패</small></div>', nodes);
+}
+function aiPick(title, allowRandom, done) {
+  const order = []; for (let i = 0; i < 4; i++) for (const r of ROLES) { const c = CHARS.filter(c => c.role === r)[i]; if (c) order.push(c); }
+  const nodes = order.map(C => { const b = card('hero', '', C.name, C.title, C.role, () => done(C.id)); b.dataset.id = C.id; b.querySelector('.ico').replaceWith(heroPic(C, 'pic')); return b; });
+  if (allowRandom) nodes.unshift(card('hero', '🎲', '랜덤', '매 판 무작위', '', () => done('')));
+  menu('select', title, 'AI 1대1', '', nodes);
+  $('choices').className = 'grid'; pickBack = aiSetup;
+}
+function aiStart() {
+  if (pvp) return;
+  if (Net.queue) { Net.send({ t: 'cancelQueue' }); Net.queue = null; queueOverlay(); }   // 온라인 매칭 대기 중이면 취소
+  const mine = CHAR_BY[aiCfg.hero] ? aiCfg.hero : 'M01';
+  const foe = aiCfg.foe && CHAR_BY[aiCfg.foe] ? aiCfg.foe : CHARS[Math.floor(Math.random() * CHARS.length)].id;
+  const me = Net.name || '나', bot = 'AI ' + heroName(foe);
+  pvpStart({ id: 'ai', mode: '1v1', you: me, countdownMs: 3000, seconds: 180,
+    players: [{ name: me, heroId: mine, team: 0, slot: 0 }, { name: bot, heroId: foe, team: 1, slot: 0 }] });
+  clearInterval(pvp.sendTimer);
+  const p = pvp.proxies.get(bot), C = CHAR_BY[foe], tune = COMBAT_TUNE[C.id] || {};
+  const hp = Math.round(C.hp * (tune.hp || 1)) + ({ M03: 30, R03: 30, T03: 25 }[C.id] || 0);
+  p.hp = p.max = hp;
+  const role = AI_ROLE[C.role] || AI_ROLE['전사'];
+  p.color = p.glow = role.col;
+  pvp.ai = { p, name: bot, lv: AI_LV[aiCfg.lv] || AI_LV.normal, role, speed: C.speed * (tune.speed || 1) * .92,
+    kit: AI_KIT[C.id] || AI_KIT.F01, cd: { Q: 1, W: 3, E: 4, R: 12 }, dashCd: 2, strafe: 1, strafeT: 1, think: 0, cast: null, shots: [], tells: [], later: [],
+    shield: 0, shieldT: 0, hasteT: 0, hasteMul: 1, invisT: 0, phaseT: 0, dealt: 0, hx: hero.x, hy: hero.y, hvx: 0, hvy: 0, over: null };
+  toast('AI 대결 · ' + heroName(foe) + ' (' + pvp.ai.lv.label + ')');
+}
+// 서버로 가던 메시지를 여기서 처리
+function aiNet(m) {
+  const B = pvp.ai, p = B.p;
+  if (B.over) return;
+  if (m.t === 'hit' && !p.dead) {
+    let dmg = m.dmg;
+    if (B.phaseT > 0) { B.absorbed = dmg; texts.push({ x: p.x, y: p.y, z: 64, v: '회피', t: .6, max: .6, color: '#cfe9ff' }); return; }
+    if (B.shield > 0) { const ab = Math.min(B.shield, dmg); B.shield -= ab; dmg -= ab; B.absorbed = ab; if (B.shield <= 0) { B.shield = 0; p.shieldOn = false; } if (dmg <= 0) return; }
+    p.hp = Math.max(0, p.hp - dmg);
+    if (p.hp <= 0) { pvpOnDead({ name: B.name }); B.over = { winner: 0, reason: 'ko', t: 1.4 }; }
+  } else if (m.t === 'cc' && !p.dead && !(B.phaseT > 0)) {
+    if (m.stun) p.stunT = Math.max(p.stunT || 0, m.stun);
+    if (m.air) p.airT = Math.max(p.airT || 0, m.air);
+    if (m.slow) { p.slowT = Math.max(p.slowT || 0, m.slow[1]); }
+    if (m.knock) { const a = Math.atan2(p.y - m.fy, p.x - m.fx), d = Math.min(140, m.knock * .3), q = heroBound({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d }, true); p.x = q.x; p.y = q.y; }
+    if (B.cast && (m.stun || m.air)) B.cast = null;   // 기절·에어본은 시전을 끊는다
+  } else if (m.t === 'dead') {
+    B.over = { winner: 1, reason: 'ko', t: 1.6 };
+  }
+}
+function aiHurt(dmg, stun) {
+  const B = pvp.ai, p = B.p;
+  if (pvp.dead || !hero || hero.hp <= 0) return;
+  const d = Math.round(dmg * B.lv.dmg * B.role.mul * 10) / 10, before = hero.hp;
+  pvpOnHit({ from: B.name, dmg: d, fx: p.x, fy: p.y });
+  if (!pvp) return;
+  B.dealt += Math.max(0, before - Math.max(0, hero.hp));
+  if (stun && hero.hp > 0) pvpOnCc({ from: B.name, stun, fx: p.x, fy: p.y });
+}
+function aiEnd() {
+  const B = pvp.ai, o = B.over;
+  if (B.ended) return; B.ended = true;
+  // 게임 프레임 도중에 끝내면 같은 프레임의 체력 0 검사가 일반 게임오버로 넘어가므로 프레임이 끝난 뒤에 끝낸다
+  setTimeout(() => { if (pvp && pvp.ai === B) pvpFinish({ winner: o.winner, reason: o.reason, stats: [
+    { name: pvp.me, heroId: hero.id, team: 0, dealt: Math.round(pvp.dealt), dead: pvp.dead },
+    { name: B.name, heroId: B.p.id, team: 1, dealt: Math.round(B.dealt), dead: B.p.dead }] }); }, 0);
+}
+function aiTick(dt) {
+  const B = pvp.ai, p = B.p, now = performance.now();
+  // 발사체·장판 갱신 (끝난 뒤에도 그림만 마저)
+  for (const s of B.shots) {
+    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+    if (!B.over && !pvp.dead && s.life > 0 && Math.hypot(hero.x - s.x, hero.y - s.y) < s.r + hero.r) { s.life = 0; aiHurt(s.dmg, s.stun); if (!pvp) return; spark(s.x, s.y, 30, s.c, 5, 160); rings.push({ x: s.x, y: s.y, r: s.r * 2.4, t: .2, max: .2, color: s.c, remote: true }); }
+  }
+  B.shots = B.shots.filter(s => s.life > 0 && s.x > -60 && s.y > -60 && s.x < WORLD.w + 60 && s.y < WORLD.h + 60);
+  for (const t of B.tells) t.t -= dt;
+  if (!B.over) for (const L of B.later.splice(0)) { L.t -= dt; if (L.t <= 0) { L.f(); if (!pvp || pvp.ai !== B || B.over) return; } else B.later.push(L); }
+  B.tells = B.tells.filter(t => t.t > 0);
+  if (B.over) { B.over.t -= dt; p.vel = 0; if (B.over.t <= 0) aiEnd(); return; }
+  if (now >= pvp.endAt) {
+    const a = Math.max(0, hero.hp) / hero.maxHp, b = p.hp / p.max;
+    B.over = { winner: Math.abs(a - b) < .005 ? -1 : a > b ? 0 : 1, reason: 'timeout', t: 0 }; aiEnd(); return;
+  }
+  // 플레이어 이동 속도 추정 (예측 조준용)
+  const k = Math.min(1, dt * 8);
+  B.hvx += ((hero.x - B.hx) / Math.max(dt, 1e-3) - B.hvx) * k; B.hvy += ((hero.y - B.hy) / Math.max(dt, 1e-3) - B.hvy) * k; B.hx = hero.x; B.hy = hero.y;
+  const x0 = p.x, y0 = p.y;
+  if (now < pvp.startAt || p.dead || pvp.dead) { p.vel = 0; return; }
+  B.dashCd -= dt; for (const key in B.cd) B.cd[key] -= dt;
+  if (B.shieldT > 0 && (B.shieldT -= dt) <= 0) { B.shield = 0; p.shieldOn = false; }
+  if (B.hasteT > 0) B.hasteT -= dt;
+  if (B.phaseT > 0) B.phaseT -= dt;
+  if (B.invisT > 0 && (B.invisT -= dt) <= 0) p.invis = false;
+  const stunned = (p.stunT || 0) > 0 || (p.airT || 0) > 0, slow = (p.slowT || 0) > 0 ? .55 : 1;
+  const dx = hero.x - p.x, dy = hero.y - p.y, dist = Math.hypot(dx, dy) || 1, toA = Math.atan2(dy, dx);
+  const hidden = hero.invisT > 0 && dist > 90;   // 은신한 상대는 가까이 있어야 보인다
+  if (stunned) { p.stunT = Math.min(p.stunT || 0, 1); p.airT = Math.min(p.airT || 0, 1); B.cast = null; p.vel = 0; return; }   // 기절은 최대 1초, 시전은 끊긴다
+  // 시전 중
+  if (B.cast) {
+    const c = B.cast; c.t -= dt;
+    if (c.face) p.ang = toA;
+    if (c.t <= 0) { B.cast = null; aiFire(c); if (!pvp) return; }
+  } else {
+    // 움직임: 사거리 유지 + 옆걸음
+    B.strafeT -= dt; if (B.strafeT <= 0) { B.strafe = Math.random() < .5 ? -1 : 1; B.strafeT = .8 + Math.random() * 1.6; }
+    let mx = 0, my = 0; const ux = dx / dist, uy = dy / dist, want = B.role.range;
+    if (hidden) { mx = Math.cos(clock * .7) * .6; my = Math.sin(clock * .9) * .6; }
+    else if (dist > want + 25) { mx += ux; my += uy; }
+    else if (B.role.ranged && dist < want - 90) { mx -= ux; my -= uy; }
+    if (!hidden) { const sw = B.role.ranged ? .8 : (dist < 140 ? .5 : .25); mx += -uy * B.strafe * sw; my += ux * B.strafe * sw; }
+    // 가장자리에 붙지 않게 중앙 쪽으로 살짝 끈다
+    mx += (WORLD.w / 2 - p.x) / WORLD.w * .6; my += (WORLD.h / 2 - p.y) / WORLD.h * .6;
+    // 플레이어 발사체 피하기 (대시)
+    if (B.dashCd <= 0) for (const s of shots) {
+      if (!s || !Number.isFinite(s.x) || Math.hypot(s.x - p.x, s.y - p.y) > 120) continue;
+      if (Math.random() < B.lv.dodge) { const side = Math.random() < .5 ? -1 : 1, q = heroBound({ x: p.x - uy * side * 120, y: p.y + ux * side * 120 }, true); p.x = q.x; p.y = q.y; spark(x0, y0, 20, B.role.col, 4, 120); }
+      B.dashCd = 2.2 + Math.random() * 1.5; break;
+    }
+    const ml = Math.hypot(mx, my), hs = B.hasteT > 0 ? B.hasteMul : 1;
+    if (ml > .05) { const q = heroBound({ x: p.x + mx / ml * B.speed * slow * hs * dt, y: p.y + my / ml * B.speed * slow * hs * dt }, true); p.x = q.x; p.y = q.y; }
+    p.ang = hidden ? Math.atan2(my, mx) : toA;
+    // 공격 고르기
+    B.think -= dt;
+    if (!hidden && B.think <= 0) {
+      B.think = B.lv.think * (.6 + Math.random() * .8);
+      const key = aiChoose(dist);
+      if (key) aiCast(key);
+    }
+  }
+  p.vel = Math.hypot(p.x - x0, p.y - y0) / Math.max(dt, 1e-3);
+}
+function aiPose(skill, t) { const k = pvp.ai.p.k; k.visualSkill = skill; k.visualT = k.visualMax = t; }
+function aiActs(key) { return [].concat(pvp.ai.kit[key] || []); }
+function aiWants(a, dist, hpF) {
+  const B = pvp.ai;
+  switch (a.a) {
+    case 'bolt': return dist < (a.len || 600) - 20;
+    case 'beam': return dist < a.len;
+    case 'cone': return dist < a.r + 20;
+    case 'circle': return a.self ? dist < a.r * .9 : dist < 520;
+    case 'dash': return dist > 60 && dist < a.d + 40;
+    case 'leap': return dist < a.d + 70;
+    case 'pull': return dist > 130 && dist < a.len;
+    case 'shield': return (hpF < .85 && dist < 380) || dist < 170;
+    case 'heal': return hpF < .6;
+    case 'haste': return dist > B.role.range + 140 || hpF < .35;
+    case 'blink': return (B.role.ranged && dist < 150) || (hpF < .45 && dist < 180);
+    case 'invis': case 'phase': return hpF < .55 || (dist < 200 && Math.random() < .2);
+  }
+  return false;
+}
+function aiChoose(dist) {
+  const B = pvp.ai, hpF = B.p.hp / B.p.max;
+  for (const key of ['R', 'E', 'W', 'Q']) {
+    if (B.cd[key] > 0) continue;
+    const a = aiActs(key)[0];
+    if (a && aiWants(a, dist, hpF)) return key;
+  }
+  return null;
+}
+// 시전 시작: 조준점을 정하고 예고 표시를 띄운 뒤 짧게 뜸을 들인다
+function aiCast(key) {
+  const B = pvp.ai, p = B.p, acts = aiActs(key), a0 = acts[0], sk = (CHAR_BY[p.id]?.sk || {})[key.toLowerCase()] || {}, col = a0.c || B.role.col;
+  B.cd[key] = key === 'Q' ? (B.role.ranged ? 1.25 : 1.05) + Math.random() * .25 : Math.max(2, (sk.cd || 5) * 1.15) + Math.random() * .8;
+  const wind = key === 'Q' ? .14 : (['dash', 'leap', 'pull', 'cone'].includes(a0.a) ? .38 : .22);
+  const tx = hero.x + B.hvx * .35 * B.lv.aim, ty = hero.y + B.hvy * .35 * B.lv.aim, ang = Math.atan2(ty - p.y, tx - p.x), d = Math.hypot(tx - p.x, ty - p.y);
+  const aim = { x: tx, y: ty, a: ang, d };
+  if (a0.a === 'cone') B.tells.push({ kind: 'cone', x: p.x, y: p.y, a: ang, r: a0.r, t: wind, max: wind, c: col });
+  else if (a0.a === 'dash' || a0.a === 'pull') B.tells.push({ kind: 'line', x: p.x, y: p.y, a: ang, len: a0.a === 'pull' ? a0.len : Math.min(a0.d, d + 40), w: a0.w || 16, t: wind, max: wind, c: col });
+  else if (a0.a === 'leap') { const q = heroBound({ x: p.x + Math.cos(ang) * Math.min(a0.d, d), y: p.y + Math.sin(ang) * Math.min(a0.d, d) }, true); aim.lx = q.x; aim.ly = q.y; B.tells.push({ kind: 'circle', x: q.x, y: q.y, r: a0.r, t: wind, max: wind, c: col }); }
+  B.cast = { key, acts, aim, t: wind, face: true };
+  aiPose(key, Math.max(.35, wind + .25));
+  if (key !== 'Q' && sk.name) texts.push({ x: p.x, y: p.y, z: 96, v: sk.name, t: 1.1, max: 1.1, color: col, big: key === 'R' });
+}
+function aiLater(t, f) { pvp.ai.later.push({ t, f }); }
+function aiFire(c) {
+  for (const a of c.acts) { const n = a.rep || 1; for (let i = 0; i < n; i++) { if (i === 0) aiAct(a, c.aim); else aiLater(i * (a.gap || .2), () => aiAct(a, c.aim)); } }
+}
+function aiHeal(v) {
+  const B = pvp.ai, p = B.p, h = Math.min(p.max - p.hp, v); if (h <= 0) return;
+  p.hp += h; texts.push({ x: p.x, y: p.y, z: 70, v: '+' + Math.round(h), t: .9, max: .9, color: '#7dff9a' });
+  rings.push({ x: p.x, y: p.y, r: 44, t: .45, max: .45, color: '#7dff9a', remote: true });
+}
+function aiClip(x, y, a, len) {   // 경기장 안으로 광선 끝을 자른다
+  const c = Math.cos(a), d = Math.sin(a); let t = len;
+  if (c > 1e-6) t = Math.min(t, (WORLD.w - x) / c); else if (c < -1e-6) t = Math.min(t, -x / c);
+  if (d > 1e-6) t = Math.min(t, (WORLD.h - y) / d); else if (d < -1e-6) t = Math.min(t, -y / d);
+  return Math.max(0, t);
+}
+function aiAct(a, aim) {
+  const B = pvp && pvp.ai; if (!B || B.over || B.p.dead || pvp.dead) return;
+  const p = B.p, col = a.c || B.role.col, dx = hero.x - p.x, dy = hero.y - p.y, dist = Math.hypot(dx, dy) || 1;
+  const lead = t => ({ x: hero.x + B.hvx * t * B.lv.aim, y: hero.y + B.hvy * t * B.lv.aim });
+  const near = (x, y, r) => Math.hypot(hero.x - x, hero.y - y) < r + hero.r;
+  if (B.invisT > 0 && !['invis', 'phase', 'shield', 'heal', 'haste', 'blink'].includes(a.a)) { B.invisT = 0; p.invis = false; }   // 공격하면 은신이 풀린다
+  switch (a.a) {
+    case 'bolt': {
+      const sp = a.sp || 700, q = lead(dist / sp), base = Math.atan2(q.y - p.y, q.x - p.x), n = a.n || 1, r = a.r || 10;
+      for (let i = 0; i < n; i++) { const g = base + (n > 1 ? (i - (n - 1) / 2) * (a.spread || .2) : 0); B.shots.push({ x: p.x + Math.cos(g) * 22, y: p.y + Math.sin(g) * 22, vx: Math.cos(g) * sp, vy: Math.sin(g) * sp, r, dmg: a.dmg, stun: a.stun, life: (a.len || 620) / sp, c: col, big: r > 15 }); }
+      p.ang = base; break;
+    }
+    case 'beam': {
+      const q = lead(a.warn), ang = Math.atan2(q.y - p.y, q.x - p.x), sx = p.x, sy = p.y, L = aiClip(sx, sy, ang, a.len);
+      B.tells.push({ kind: 'line', x: sx, y: sy, a: ang, len: L, w: a.w, t: a.warn, max: a.warn, c: col });
+      aiLater(a.warn, () => {
+        const ex = sx + Math.cos(ang) * L, ey = sy + Math.sin(ang) * L;
+        beams.push({ x: sx, y: sy, u: ex, v: ey, z1: 30, z2: 30, w: a.w * 1.8, color: col, t: .32, max: .32, big: true, remote: true });
+        beams.push({ x: sx, y: sy, u: ex, v: ey, z1: 30, z2: 30, w: a.w * .55, color: '#ffffff', t: .24, max: .24, remote: true });
+        spark(ex, ey, 30, col, 10, 200); shake = Math.max(shake, a.dmg > 15 ? 7 : 2);
+        if (segNear(sx - hero.x, sy - hero.y, ex - hero.x, ey - hero.y) < a.w + hero.r) aiHurt(a.dmg, a.stun);
+      });
+      break;
+    }
+    case 'cone': {
+      const ang = aim ? aim.a : Math.atan2(dy, dx), da = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - ang), Math.cos(Math.atan2(dy, dx) - ang)));
+      p.ang = ang;
+      B.tells.push({ kind: 'cone', x: p.x, y: p.y, a: ang, r: a.r, t: .16, max: .16, c: '#ffffff', flash: true });
+      rings.push({ x: p.x + Math.cos(ang) * a.r * .5, y: p.y + Math.sin(ang) * a.r * .5, r: a.r * .55, t: .2, max: .2, color: col, remote: true });
+      spark(p.x + Math.cos(ang) * a.r * .6, p.y + Math.sin(ang) * a.r * .6, 20, col, 6, 160);
+      if (dist < a.r + hero.r && da < 1.05) { aiHurt(a.dmg, a.stun); if (a.heal) aiHeal(a.heal); if (a.knock && pvp) pvpOnCc({ from: B.name, knock: a.knock, fx: p.x, fy: p.y }); }
+      break;
+    }
+    case 'circle': {
+      const at = a.self ? { x: p.x, y: p.y } : (a.rep ? lead(.3) : lead((a.warn || .6) * .8)), w = a.warn || .6;
+      const q = heroBound({ x: at.x, y: at.y }, true);
+      B.tells.push({ kind: 'circle', x: q.x, y: q.y, r: a.r, t: w, max: w, c: col });
+      aiLater(w, () => {
+        rings.push({ x: q.x, y: q.y, r: a.r, t: .45, max: .45, color: col, remote: true }); rings.push({ x: q.x, y: q.y, r: a.r * .55, t: .3, max: .3, color: '#ffffff', remote: true });
+        if (a.bolt) beams.push({ x: q.x, y: q.y - 1, u: q.x, v: q.y, z1: 300, z2: 0, w: 18, color: col, t: .3, max: .3, big: true, remote: true });
+        spark(q.x, q.y, 16, col, 14, 240); shake = Math.max(shake, a.dmg > 15 ? 7 : 3);
+        if (a.heal) aiHeal(a.heal);
+        if (near(q.x, q.y, a.r)) {
+          aiHurt(a.dmg, a.stun); if (!pvp) return;
+          if (a.slow) pvpOnCc({ from: B.name, slow: [.5, a.slow], fx: q.x, fy: q.y });
+          if (a.knock) pvpOnCc({ from: B.name, knock: a.knock, fx: q.x, fy: q.y });
+        }
+      });
+      break;
+    }
+    case 'dash': {
+      const ang = Math.atan2(dy, dx), d = Math.min(a.d, dist + 40), sx = p.x, sy = p.y, q = heroBound({ x: p.x + Math.cos(ang) * d, y: p.y + Math.sin(ang) * d }, true);
+      p.x = q.x; p.y = q.y; p.ang = ang;
+      beams.push({ x: sx, y: sy, u: q.x, v: q.y, z1: 18, z2: 18, w: (a.w || 30) * .9, color: col, t: .25, max: .25, remote: true });
+      spark(q.x, q.y, 20, col, 8, 180); shake = Math.max(shake, 3);
+      if (segNear(sx - hero.x, sy - hero.y, q.x - hero.x, q.y - hero.y) < (a.w || 30) + hero.r) aiHurt(a.dmg, a.stun);
+      break;
+    }
+    case 'leap': {
+      const lx = aim && aim.lx != null ? aim.lx : hero.x, ly = aim && aim.ly != null ? aim.ly : hero.y;
+      spark(p.x, p.y, 20, col, 6, 140); p.x = lx; p.y = ly;
+      rings.push({ x: lx, y: ly, r: a.r, t: .35, max: .35, color: col, remote: true }); spark(lx, ly, 10, col, 12, 220); shake = Math.max(shake, 5);
+      if (near(lx, ly, a.r)) aiHurt(a.dmg, a.stun);
+      break;
+    }
+    case 'pull': {
+      const ang = aim ? aim.a : Math.atan2(dy, dx), L = aiClip(p.x, p.y, ang, a.len), ex = p.x + Math.cos(ang) * L, ey = p.y + Math.sin(ang) * L;
+      const hit = segNear(p.x - hero.x, p.y - hero.y, ex - hero.x, ey - hero.y) < 22 + hero.r;
+      beams.push({ x: p.x, y: p.y, u: hit ? hero.x : ex, v: hit ? hero.y : ey, z1: 24, z2: 24, w: 7, color: col, t: .3, max: .3, remote: true });
+      if (hit) { aiHurt(a.dmg); if (pvp) pvpOnCc({ from: B.name, knock: Math.max(0, Math.min(dist - 60, 140)) / .3, fx: hero.x + dx / dist * 10, fy: hero.y + dy / dist * 10 }); }
+      break;
+    }
+    case 'shield': B.shield = a.v; B.shieldT = a.t || 3; p.shieldOn = true; rings.push({ x: p.x, y: p.y, r: 46, t: .4, max: .4, color: '#ffe08a', remote: true }); break;
+    case 'heal': aiHeal(a.v); break;
+    case 'haste': B.hasteT = a.t; B.hasteMul = a.mul || 1.4; spark(p.x, p.y, 20, col, 10, 160); break;
+    case 'blink': {
+      const away = Math.atan2(-dy, -dx) + (Math.random() - .5) * 1.4, sx = p.x, sy = p.y, q = heroBound({ x: p.x + Math.cos(away) * a.d, y: p.y + Math.sin(away) * a.d }, true);
+      p.x = q.x; p.y = q.y; spark(sx, sy, 20, col, 10, 160); spark(q.x, q.y, 20, col, 10, 160);
+      beams.push({ x: sx, y: sy, u: q.x, v: q.y, z1: 20, z2: 20, w: 8, color: col, t: .2, max: .2, remote: true });
+      break;
+    }
+    case 'invis': B.invisT = a.t; p.invis = true; spark(p.x, p.y, 20, '#9aa6bb', 14, 140); break;
+    case 'phase': B.phaseT = a.t; rings.push({ x: p.x, y: p.y, r: 50, t: .5, max: .5, color: '#cfe9ff', remote: true }); break;
+  }
+}
+function aiGround(x, y, r, a0 = 0, a1 = TAU) {
+  ctx.beginPath(); const full = a1 - a0 >= TAU - 1e-3;
+  if (!full) { const q = toScreen(x, y); ctx.moveTo(q.x, q.y); }
+  for (let i = 0; i <= 32; i++) { const a = a0 + (a1 - a0) * i / 32, q = toScreen(x + Math.cos(a) * r, y + Math.sin(a) * r); (i || !full) ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }
+  ctx.closePath();
+}
+function aiRgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+function aiDraw() {
+  const B = pvp.ai;
+  ctx.save();
+  for (const t of B.tells) {
+    const f = clamp(1 - t.t / t.max, 0, 1);
+    if (t.kind === 'circle') {
+      aiGround(t.x, t.y, t.r); ctx.fillStyle = aiRgba(t.c, .14); ctx.fill(); ctx.strokeStyle = aiRgba(t.c, .9); ctx.lineWidth = 2; ctx.setLineDash([12, 7]); ctx.stroke(); ctx.setLineDash([]);
+      aiGround(t.x, t.y, t.r * f); ctx.fillStyle = aiRgba(t.c, .32); ctx.fill();
+    } else if (t.kind === 'cone') {
+      aiGround(t.x, t.y, t.r, t.a - 1, t.a + 1); ctx.fillStyle = t.flash ? aiRgba(t.c, .35 * (1 - f)) : aiRgba(t.c, .12 + .25 * f); ctx.fill();
+    } else if (t.kind === 'line') {
+      const ex = t.x + Math.cos(t.a) * t.len, ey = t.y + Math.sin(t.a) * t.len;
+      if (worldBand(t.x, t.y, ex, ey, t.w)) { ctx.fillStyle = aiRgba(t.c, .14); ctx.fill(); ctx.strokeStyle = aiRgba(t.c, .8); ctx.lineWidth = 2; ctx.setLineDash([12, 7]); ctx.stroke(); ctx.setLineDash([]); }
+      if (worldBand(t.x, t.y, t.x + (ex - t.x) * f, t.y + (ey - t.y) * f, t.w * .7)) { ctx.fillStyle = aiRgba(t.c, .35); ctx.fill(); }
+    }
+  }
+  if (B.shield > 0 && !B.p.dead && !B.p.invis) { const q = toScreen(B.p.x, B.p.y, 26); ctx.globalAlpha = .35 + .15 * Math.sin(clock * 6); ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q.x, q.y, 34 * q.s, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
+  if (B.phaseT > 0 && !B.p.dead && !B.p.invis) { const q = toScreen(B.p.x, B.p.y, 26); glow(q.x, q.y, 40 * q.s, '#cfe9ff', .5); ctx.globalAlpha = 1; }
+  ctx.globalCompositeOperation = 'lighter';
+  for (const s of B.shots) {
+    const q = toScreen(s.x, s.y, 30), tl = toScreen(s.x - s.vx * .05, s.y - s.vy * .05, 30);
+    ctx.strokeStyle = aiRgba(s.c, .55); ctx.lineCap = 'round'; ctx.lineWidth = s.r * q.s * 1.1; ctx.beginPath(); ctx.moveTo(tl.x, tl.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+    glow(q.x, q.y, s.r * 1.9 * q.s, s.c, .95); glow(q.x, q.y, s.r * .8 * q.s, '#ffffff', .9);
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+
 // ───────── 시작 ─────────
 (function boot() {
+  const rd = googleRedirectResult();
   let sess = null; try { sess = JSON.parse(lsGet(SESSION_KEY) || 'null'); } catch (e) {}
+  if (rd && (rd.token || !(sess && sess.token))) { authScreen('login', rd.err || ''); if (rd.token) sendGoogleToken(rd.token); return; }
   if (sess && sess.token && Net.baseUrl()) {
     Net.token = sess.token; Net.name = sess.name;
     menu('auth', 'NETHERION', '네더리온', '<div class="netmsg netok" id="netMsg">자동 로그인 중…</div>', [btn('서버 없이 혼자하기', playOffline)]);
